@@ -128,27 +128,27 @@ export default function NewPayrollPeriodModal({ isOpen, onClose, onSuccess }) {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="bg-gradient-to-r from-blue-700 to-indigo-800 p-6 text-white relative">
+        <div className="bg-[#0B1F3A] p-5 text-white relative border-b border-slate-800">
           <button
             onClick={onClose}
-            className="absolute top-5 right-5 w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition-colors cursor-pointer"
+            className="absolute top-4 right-4 w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
-          <div className="flex items-center gap-2 mb-1.5">
-            <Calendar className="w-5 h-5 text-blue-200" />
-            <span className="text-xs font-bold uppercase tracking-wider text-blue-200">New Pay Cycle</span>
+          <div className="flex items-center gap-2 mb-1">
+            <Calendar className="w-4 h-4 text-blue-300" />
+            <span className="text-[10px] font-bold uppercase tracking-widest text-blue-300">New Pay Cycle</span>
           </div>
-          <h2 className="text-xl font-bold tracking-tight">Create New Payroll Period</h2>
-          <p className="text-xs text-blue-100/80 mt-1">
+          <h2 className="text-lg font-bold tracking-tight">Create New Payroll Period</h2>
+          <p className="text-xs text-slate-300 mt-0.5">
             Initialize an upcoming regular cut-off, annual 13th month run, or custom ad-hoc pay batch.
           </p>
         </div>
 
-        {/* Quick Template Presets */}
+        {/* Quick Cycle Presets */}
         <div className="p-5 pb-0 bg-slate-50 border-b border-slate-100">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-2">
-            ⚡ Quick Template Presets (One-Click Setup)
+            Standard Cycle Presets
           </span>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
@@ -156,7 +156,7 @@ export default function NewPayrollPeriodModal({ isOpen, onClose, onSuccess }) {
               onClick={() => applyTemplate('1st')}
               className="px-2.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-blue-400 hover:bg-blue-50/50 text-[11px] font-semibold text-slate-700 transition-all text-left flex flex-col gap-0.5 shadow-2xs cursor-pointer"
             >
-              <span className="font-bold text-blue-700">📅 1st Cut-off</span>
+              <span className="font-bold text-blue-700">1st Cut-off</span>
               <span className="text-[10px] text-slate-500">1st–15th (BIR only)</span>
             </button>
             <button

@@ -1,9 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { canPerformAction } from '../../utils/rbac';
 import PayslipModal from '../payslips/PayslipModal';
-import GovernmentComplianceView from '../payroll/GovernmentComplianceView';
+import AllowanceManagerModal from '../payroll/AllowanceManagerModal';
+import LoanLedgerModal from '../microloans/LoanLedgerModal';
+
+const GovernmentComplianceView = lazy(() => import('../payroll/GovernmentComplianceView'));
+const ThirteenthMonthView = lazy(() => import('../payroll/ThirteenthMonthView'));
+const PayrollReportsView = lazy(() => import('../payroll/PayrollReportsView'));
 import { usePrivacy, isPrivacyActive, PRIVACY_MASK } from '../../context/PrivacyContext';
 import { ACCENT, badgeStyle, cardStyle } from '../../theme';
 import {
@@ -694,6 +699,7 @@ function SalaryStructureModule() {
           </table>
         </div>
       </div>
+
     </div>
   );
 }
@@ -708,6 +714,7 @@ function AllowancesModule() {
   const [editId, setEditId] = useState(null);
   const [editVal, setEditVal] = useState('');
   const [toast, setToast] = useState(null);
+  const [showManagerModal, setShowManagerModal] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -752,7 +759,16 @@ function AllowancesModule() {
             <h2 className="text-sm font-bold text-slate-900">Employee Allowance Allocations</h2>
             <p className="text-xs text-slate-400 mt-0.5">Click Edit on any employee row to adjust their recurring monthly allowance</p>
           </div>
-          <button onClick={load} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"><RefreshCw className="w-4 h-4" /></button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowManagerModal(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition-colors shadow-xs"
+            >
+              <DollarSign className="w-3.5 h-3.5" />
+              <span>Itemized Subsidies & Types</span>
+            </button>
+            <button onClick={load} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"><RefreshCw className="w-4 h-4" /></button>
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -812,6 +828,13 @@ function AllowancesModule() {
           </table>
         </div>
       </div>
+
+      <AllowanceManagerModal
+        isOpen={showManagerModal}
+        onClose={() => setShowManagerModal(false)}
+        user={user}
+        onAllowanceAssigned={load}
+      />
     </div>
   );
 }
@@ -1490,6 +1513,8 @@ function ClaimVerificationModule() {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
   const [search, setSearch] = useState('');
+  const [selectedClaims, setSelectedClaims] = useState([]);
+  const [reimbursePeriod, setReimbursePeriod] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1530,6 +1555,18 @@ function ClaimVerificationModule() {
       setClaims(prev => prev.map(c => c.id === id ? { ...c, status } : c));
       setToast(`Claim ${status}! Approved expense is now authorized for payroll reimbursement.`);
     } catch { setToast('Verification update failed'); }
+  };
+
+  const handleReimburse = async () => {
+    if (!selectedClaims.length) { setToast('Select at least one approved claim to reimburse.'); return; }
+    if (!reimbursePeriod.trim()) { setToast('Enter the payroll period name before marking as reimbursed.'); return; }
+    if (!canPerformAction(user?.role, 'VERIFY_CLAIM')) { setToast('Unauthorized action.'); return; }
+    try {
+      await api.reimburseClaims(selectedClaims, reimbursePeriod.trim());
+      setClaims(prev => prev.map(c => selectedClaims.includes(c.id) ? { ...c, status: 'Reimbursed', reimbursement_status: 'Reimbursed', credited_period: reimbursePeriod.trim() } : c));
+      setSelectedClaims([]);
+      setToast(`${selectedClaims.length} claim(s) marked as Reimbursed for period: ${reimbursePeriod}`);
+    } catch { setToast('Failed to mark claims as reimbursed.'); }
   };
 
   const pending = claims.filter(c => c.status === 'Pending' || c.status === 'Submitted');
@@ -1578,7 +1615,7 @@ function ClaimVerificationModule() {
             <h2 className="text-sm font-bold text-slate-900">Verification Queue — Pending & Reviewed Claims</h2>
             <p className="text-xs text-slate-400 mt-0.5">Filter by claim code, employee, expense category, or status</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <div className="relative w-48 sm:w-64">
               <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
               <input
@@ -1597,6 +1634,25 @@ function ClaimVerificationModule() {
                 </button>
               )}
             </div>
+            {canPerformAction(user?.role, 'VERIFY_CLAIM') && (
+              <>
+                <input
+                  type="text"
+                  placeholder="Payroll period (e.g. July 2024)"
+                  value={reimbursePeriod}
+                  onChange={e => setReimbursePeriod(e.target.value)}
+                  className="px-3 py-1.5 border border-slate-200 rounded-xl text-xs outline-none focus:border-amber-500 w-44"
+                />
+                <button
+                  onClick={handleReimburse}
+                  disabled={!selectedClaims.length}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors ${selectedClaims.length ? 'bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer' : 'bg-slate-100 text-slate-400 cursor-not-allowed'}`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Mark Reimbursed ({selectedClaims.length})
+                </button>
+              </>
+            )}
             <button onClick={load} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer">
               <RefreshCw className="w-4 h-4" />
             </button>
@@ -1606,6 +1662,7 @@ function ClaimVerificationModule() {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
+                <th className="py-3 px-4 w-8"></th>
                 {['Claim Code', 'Employee', 'Expense Type', 'Amount (₱)', 'Date Filed', 'Compliance Check', 'Status', 'Actions'].map(h => (
                   <th key={h} className="py-3 px-4 text-[11px] font-bold text-slate-500 uppercase">{h}</th>
                 ))}
@@ -1614,6 +1671,16 @@ function ClaimVerificationModule() {
             <tbody className="divide-y divide-slate-100">
               {filteredClaims.map(c => (
                 <tr key={c.id} className="hover:bg-slate-50/70">
+                  <td className="py-3.5 px-4">
+                    {c.status === 'Approved' && canPerformAction(user?.role, 'VERIFY_CLAIM') && (
+                      <input
+                        type="checkbox"
+                        checked={selectedClaims.includes(c.id)}
+                        onChange={e => setSelectedClaims(prev => e.target.checked ? [...prev, c.id] : prev.filter(x => x !== c.id))}
+                        className="rounded border-slate-300 cursor-pointer"
+                      />
+                    )}
+                  </td>
                   <td className="py-3.5 px-4 font-mono font-semibold text-slate-600">{c.claim_id || `CLM-00${c.id}`}</td>
                   <td className="py-3.5 px-4 font-bold text-slate-900">
                     {c.employee}
@@ -1648,6 +1715,7 @@ function ClaimVerificationModule() {
           </table>
         </div>
       </div>
+
     </div>
   );
 }
@@ -2168,6 +2236,7 @@ function HMOContributionModule() {
           </div>
         </div>
       </div>
+
     </div>
   );
 }
@@ -2283,6 +2352,7 @@ function BenefitsMonitoringModule() {
           </table>
         </div>
       </div>
+
     </div>
   );
 }
@@ -2398,118 +2468,7 @@ function RealtimeDashboardModule() {
    MODULE 6B: FINANCIAL REPORTING
 ═══════════════════════════════════════════════════════════════ */
 function FinancialReportingModule() {
-  const { user } = useAuth();
-  const [data, setData] = useState(null);
-  const [month, setMonth] = useState('July 2024');
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async (m) => {
-    setLoading(true);
-    try {
-      const d = await api.getFinancialReports(m);
-      setData(d);
-    } catch { /* fallback */ }
-    setLoading(false);
-  }, []);
-
-  useEffect(() => { load(month); }, [month, load]);
-
-  const handleExportCSV = () => {
-    if (!data?.employees) return;
-    const headers = ['Employee Code', 'Full Name', 'Department', 'Basic Pay', 'OT Pay', 'Allowances', 'Gross Pay', 'BIR Tax', 'SSS', 'PhilHealth', 'Pag-IBIG', 'HMO Deduction', 'Total Deductions', 'Net Pay'];
-    const rows = data.employees.map(e => [
-      e.employee_code,
-      `${e.first_name} ${e.last_name}`,
-      e.department,
-      e.basic_pay,
-      e.ot_pay,
-      e.allowances,
-      e.gross_pay,
-      e.bir_tax,
-      e.sss,
-      e.philhealth,
-      e.pagibig,
-      e.hmo_deduction,
-      e.total_deductions,
-      e.net_pay
-    ]);
-    downloadCSV(`MMS_Financial_Report_${month.replace(' ', '_')}.csv`, headers, rows);
-  };
-
-  const summary = data?.summary || {};
-
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <SectionHeader color="#10b981" title="Corporate Financial Payroll Reporting" sub="Corporate general ledger breakdown, employer statutory burdens & variance analysis" />
-        <div className="flex items-center gap-2">
-          <select value={month} onChange={e => setMonth(e.target.value)} className="px-3.5 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 bg-white shadow-sm outline-none">
-            <option value="July 2024">July 2024</option>
-            <option value="June 2024">June 2024</option>
-            <option value="August 2024">August 2024</option>
-          </select>
-          {canPerformAction(user?.role, 'EXPORT_FINANCIAL_LEDGER') && (
-            <button onClick={handleExportCSV} className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer">
-              <Download className="w-3.5 h-3.5" /><span>Export Ledger (CSV)</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="p-5 rounded-[14px] border border-[#E4E8F0] bg-white shadow-sm space-y-1">
-          <span className="text-[11px] font-bold text-slate-400 uppercase">Gross Salaries Expense</span>
-          <div className="text-2xl font-black text-slate-900">{summary.total_gross ? fmt(summary.total_gross, summary.total_gross_raw) : '₱2,185,420.00'}</div>
-          <div className="text-xs text-slate-500 font-medium">Includes Basic + Overtime + Allowances</div>
-        </div>
-        <div className="p-5 rounded-[14px] border border-[#E4E8F0] bg-white shadow-sm space-y-1">
-          <span className="text-[11px] font-bold text-slate-400 uppercase">Employer Statutory Burden</span>
-          <div className="text-2xl font-black text-[#2E6BE6]">₱385,420.00</div>
-          <div className="text-xs text-slate-500 font-medium">SSS ER + PhilHealth ER + HDMF ER</div>
-        </div>
-        <div className="p-5 rounded-[14px] border border-emerald-200 bg-emerald-50/60 shadow-sm space-y-1">
-          <span className="text-[11px] font-bold text-emerald-800 uppercase">Total Company Labor Cost</span>
-          <div className="text-2xl font-black text-emerald-700">₱2,565,420.00</div>
-          <div className="text-xs text-emerald-800 font-medium">Fully loaded corporate payroll liability</div>
-        </div>
-      </div>
-
-      <div className="bg-white rounded-[14px] border border-[#E4E8F0] shadow-sm overflow-hidden">
-        <div className="p-5 border-b border-[#E4E8F0] flex items-center justify-between">
-          <h2 className="text-sm font-bold text-slate-900">Financial Payroll Ledger Summary</h2>
-          {canPerformAction(user?.role, 'EXPORT_FINANCIAL_LEDGER') && (
-            <button onClick={handleExportCSV} className="text-xs font-semibold text-emerald-700 hover:underline flex items-center gap-1 cursor-pointer">
-              <Download className="w-3 h-3" /> Download Full CSV
-            </button>
-          )}
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b border-slate-200">
-              <tr>
-                {['Staff Member', 'Department', 'Basic Salary', 'OT Earnings', 'Gross Pay', 'Tax Withheld', 'Net Disbursed'].map(h => (
-                  <th key={h} className="py-3 px-4 text-[11px] font-bold text-slate-500 uppercase">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {(data?.employees || []).map(e => (
-                <tr key={e.id} className="hover:bg-slate-50/70">
-                  <td className="py-3.5 px-4 font-bold text-slate-900">{e.first_name} {e.last_name}</td>
-                  <td className="py-3.5 px-4 text-slate-600">{e.department}</td>
-                  <td className="py-3.5 px-4 font-mono font-medium text-slate-700">{fmt(e.basic_pay)}</td>
-                  <td className="py-3.5 px-4 font-mono font-medium text-slate-700">{fmt(e.ot_pay)}</td>
-                  <td className="py-3.5 px-4 font-mono font-bold text-slate-900">{fmt(e.gross_pay)}</td>
-                  <td className="py-3.5 px-4 font-mono font-semibold text-rose-600">{fmt(e.bir_tax)}</td>
-                  <td className="py-3.5 px-4 font-mono font-black text-emerald-700">{fmt(e.net_pay)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  );
+  return <Suspense fallback={<div className="p-8 text-xs text-slate-400">Loading payroll reports...</div>}><PayrollReportsView /></Suspense>;
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -2635,6 +2594,7 @@ function GovernmentComplianceModule() {
           </table>
         </div>
       </div>
+
     </div>
   );
 }
@@ -2650,6 +2610,7 @@ function DedicatedMicroloansModule() {
   const [showApplyModal, setShowApplyModal] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [selectedLoanLedger, setSelectedLoanLedger] = useState(null);
 
   const isEmployee = user?.role === 'employee';
   const defaultEmpName = user?.full_name || user?.name || 'Maria Santos';
@@ -2905,6 +2866,7 @@ function DedicatedMicroloansModule() {
                 <th className="py-3 px-4 text-[11px] font-bold text-slate-500 uppercase">Amortization Progress</th>
                 <th className="py-3 px-4 text-[11px] font-bold text-slate-500 uppercase">Status</th>
                 <th className="py-3 px-4 text-[11px] font-bold text-slate-500 uppercase">Approver</th>
+                <th className="py-3 px-4 text-[11px] font-bold text-slate-500 uppercase">Ledger</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -2935,6 +2897,16 @@ function DedicatedMicroloansModule() {
                       <StatusBadge status={l.status} />
                     </td>
                     <td className="py-3.5 px-4 text-slate-500 text-[11px]">{l.approved_by || '—'}</td>
+                    <td className="py-3.5 px-4">
+                      {(l.status === 'Active' || l.status === 'Paid Off') && (
+                        <button
+                          onClick={() => setSelectedLoanLedger(l)}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-semibold text-[11px] hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer"
+                        >
+                          Ledger
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -3053,6 +3025,15 @@ function DedicatedMicroloansModule() {
           </div>
         </div>
       )}
+
+      {selectedLoanLedger && (
+        <LoanLedgerModal
+          isOpen={!!selectedLoanLedger}
+          onClose={() => setSelectedLoanLedger(null)}
+          loanData={selectedLoanLedger}
+          loanId={selectedLoanLedger.id}
+        />
+      )}
     </div>
   );
 }
@@ -3067,6 +3048,7 @@ export default function ModuleContentView({ moduleId, moduleLabel, categoryLabel
   // 1. Payroll Management Submodules
   if (moduleId === 'payslips') return <PayslipsModule />;
   if (moduleId === 'timekeeping') return <TimekeepingModule />;
+  if (moduleId === 'thirteenth_month') return <Suspense fallback={<div className="p-8 text-xs text-slate-400">Loading 13th-month module...</div>}><ThirteenthMonthView /></Suspense>;
 
   // 2. Compensation Planning Submodules
   if (moduleId === 'salary_structure') return <SalaryStructureModule />;
@@ -3087,7 +3069,7 @@ export default function ModuleContentView({ moduleId, moduleLabel, categoryLabel
   // 5. HR Analytics Dashboard Submodules
   if (moduleId === 'realtime_dashboard') return <RealtimeDashboardModule />;
   if (moduleId === 'financial_reporting') return <FinancialReportingModule />;
-  if (moduleId === 'government_compliance') return <GovernmentComplianceView />;
+  if (moduleId === 'government_compliance') return <Suspense fallback={<div className="p-8 text-xs text-slate-400">Loading government compliance...</div>}><GovernmentComplianceView /></Suspense>;
 
   // Fallback
   return (
@@ -3098,6 +3080,7 @@ export default function ModuleContentView({ moduleId, moduleLabel, categoryLabel
         <KpiCard label="Total Module Allocation" value="₱2,185,420.00" sub="Verified by HR Manager" />
         <KpiCard label="Audit Verification" value="AES-256 Validated" sub="PostgreSQL: micropayroll" color="text-[#2E6BE6]" />
       </div>
+
     </div>
   );
 }

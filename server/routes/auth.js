@@ -60,11 +60,20 @@ function issueTokenResponse(user, req) {
   };
 }
 
-// Get all personas for test access
+function sanitizeUser(u) {
+  if (!u) return null;
+  const { password_hash, two_factor_secret, ...safe } = u;
+  return safe;
+}
+
+// Get all personas for test/demo access (disabled in production unless ALLOW_DEMO_PERSONAS=true)
 router.get('/personas', async (req, res) => {
   try {
+    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_PERSONAS !== 'true') {
+      return res.status(403).json({ error: 'Demo personas endpoint is disabled in production.' });
+    }
     const users = await db.getUsers();
-    res.json({ personas: users });
+    res.json({ personas: users.map(sanitizeUser) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -73,22 +82,56 @@ router.get('/personas', async (req, res) => {
 // Login / OAuth 2.0 token endpoint
 router.post('/login', async (req, res) => {
   try {
-    const { email, role, totp_code } = req.body;
+    const { email, password, role, totp_code } = req.body || {};
+    const isProd = process.env.NODE_ENV === 'production';
     let user = null;
 
-    if (email) {
+    if (isProd) {
+      if (!email || !password) {
+        return res.status(400).json({ error: 'Email and password are required.' });
+      }
       user = await db.getUserByEmail(email);
-    }
+      if (!user || !user.password_hash || !bcrypt.compareSync(String(password), user.password_hash)) {
+        db.addAuditLog({
+          action: 'LOGIN_FAILED',
+          entity: 'Session',
+          entity_id: String(email || 'unknown'),
+          user_name: String(email || 'anonymous'),
+          ip_address: req.ip || '127.0.0.1',
+          details: { reason: 'Invalid email or password' }
+        }).catch(() => {});
+        return res.status(401).json({ error: 'Invalid email or password.' });
+      }
+    } else {
+      if (email) {
+        user = await db.getUserByEmail(email);
+      }
 
-    if (!user && role) {
-      const users = await db.getUsers();
-      user = users.find(u => u.role === role);
-    }
+      if (!user && role) {
+        const users = await db.getUsers();
+        user = users.find(u => u.role === role);
+      }
 
-    if (!user) {
-      // Default to HR Manager if no specific account provided
-      const users = await db.getUsers();
-      user = users.find(u => u.role === 'manager') || users[0];
+      if (!user) {
+        // Non-production demo fallback when neither email nor role matched
+        const users = await db.getUsers();
+        user = users.find(u => u.role === 'manager') || users[0];
+      }
+
+      // If password was explicitly supplied in dev, still verify it
+      if (password !== undefined && password !== '' && user?.password_hash) {
+        if (!bcrypt.compareSync(String(password), user.password_hash)) {
+          db.addAuditLog({
+            action: 'LOGIN_FAILED',
+            entity: 'Session',
+            entity_id: String(user.id),
+            user_name: user.email,
+            ip_address: req.ip || '127.0.0.1',
+            details: { reason: 'Invalid password' }
+          }).catch(() => {});
+          return res.status(401).json({ error: 'Invalid email or password.' });
+        }
+      }
     }
 
     // Two-Factor Authentication Check

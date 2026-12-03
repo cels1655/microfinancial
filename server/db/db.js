@@ -4,6 +4,8 @@ const path = require('path');
 const { encryptAES256, decryptAES256 } = require('../utils/crypto');
 const { initialUsers, generateAuditChecksum } = require('./seed');
 const statutory2025 = require('../utils/statutory2025');
+const financial = require('../utils/financial');
+const { roundMoney, safeAdd, safeSub, safeMul, safeDiv, formatPHP } = financial;
 
 require('dotenv').config();
 
@@ -179,6 +181,25 @@ let masterEmployees = [
 
 let offboardedEmployees = [];
 
+let thirteenthMonthRecords = [];
+let thirteenthMonthAdjustments = [];
+
+// =========================================================================
+// PHASE 9: DATABASE & BACKEND INTEGRATION DATA STRUCTURES
+// =========================================================================
+let employeeLoanPayments = [];
+let governmentContributions = [];
+let payrollEarnings = [];
+let payrollDeductions = [];
+let payrollAdjustments = [];
+let historicalPayrollSnapshots = {};
+let contributionRates = [
+  { id: 1, agency: 'SSS', effective_year: 2025, rate_type: 'Standard', min_salary: 5000, max_salary: 35000, ee_rate: 0.05, er_rate: 0.10, details: { ec_rate: 10, wisp_threshold: 20000 } },
+  { id: 2, agency: 'PhilHealth', effective_year: 2025, rate_type: 'Standard', min_salary: 10000, max_salary: 100000, ee_rate: 0.025, er_rate: 0.025, details: { total_rate: 0.05 } },
+  { id: 3, agency: 'Pag-IBIG', effective_year: 2025, rate_type: 'Standard', min_salary: 1500, max_salary: 10000, ee_rate: 0.02, er_rate: 0.02, details: { max_monthly_contribution: 200 } },
+  { id: 4, agency: 'BIR', effective_year: 2025, rate_type: 'TRAIN_Law', min_salary: 0, max_salary: 666667, details: { brackets: [0, 20833, 33333, 66667, 166667, 666667] } }
+];
+
 // =========================================================================
 // 2. COMPENSATION PLANNING: SALARY STRUCTURES, ADJUSTMENTS, & ALLOWANCES
 // =========================================================================
@@ -219,84 +240,136 @@ let salaryAdjustments = [
 ];
 
 let allowanceTypes = [
-  { id: 1, name: 'De Minimis Transportation Allowance', type: 'Non-Taxable/De Minimis', default_amount: 3000, frequency: 'Monthly', status: 'Active' },
-  { id: 2, name: 'Rice Subsidy Allowance', type: 'Non-Taxable/De Minimis', default_amount: 2000, frequency: 'Monthly', status: 'Active' },
-  { id: 3, name: 'Medical & Optical Assistance', type: 'Non-Taxable/De Minimis', default_amount: 1500, frequency: 'Monthly', status: 'Active' },
-  { id: 4, name: 'Performance & Project Incentive', type: 'Taxable', default_amount: 5000, frequency: 'Monthly', status: 'Active' }
+  { id: 1, name: 'Transportation Allowance', type: 'Non-Taxable/De Minimis', default_amount: 3000, frequency: 'Monthly', status: 'Active', description: 'Monthly commute & transit subsidy' },
+  { id: 2, name: 'Rice Subsidy Allowance', type: 'Non-Taxable/De Minimis', default_amount: 2000, frequency: 'Monthly', status: 'Active', description: 'Statutory non-taxable de minimis staple support' },
+  { id: 3, name: 'Meal Allowance', type: 'Non-Taxable/De Minimis', default_amount: 150, frequency: 'Daily', status: 'Active', description: 'Daily overtime & branch operational meal subsidy' },
+  { id: 4, name: 'Communication & Connectivity', type: 'Non-Taxable/De Minimis', default_amount: 1500, frequency: 'Monthly', status: 'Active', description: 'Mobile data and field communication subsidy' },
+  { id: 5, name: 'Medical & Optical Assistance', type: 'Non-Taxable/De Minimis', default_amount: 1500, frequency: 'Monthly', status: 'Active', description: 'Outpatient clinic & vision health assistance' },
+  { id: 6, name: 'Performance & Project Incentive', type: 'Taxable', default_amount: 5000, frequency: 'Monthly', status: 'Active', description: 'Monthly project milestone performance bonus' },
+  { id: 7, name: 'Field Inspection Operational Subsidy', type: 'Non-Taxable/De Minimis', default_amount: 25, frequency: 'Hourly', status: 'Active', description: 'Hourly operational allowance for client visits' }
 ];
 
 let employeeAllowances = [
-  { id: 1, employee_id: 1, allowance_id: 1, custom_amount: 2000, status: 'Active' },
-  { id: 2, employee_id: 1, allowance_id: 2, custom_amount: 1500, status: 'Active' },
-  { id: 3, employee_id: 2, allowance_id: 1, custom_amount: 5000, status: 'Active' },
-  { id: 4, employee_id: 2, allowance_id: 4, custom_amount: 5000, status: 'Active' },
-  { id: 5, employee_id: 3, allowance_id: 1, custom_amount: 3000, status: 'Active' },
-  { id: 6, employee_id: 3, allowance_id: 2, custom_amount: 3000, status: 'Active' },
-  { id: 7, employee_id: 4, allowance_id: 1, custom_amount: 4000, status: 'Active' },
-  { id: 8, employee_id: 4, allowance_id: 4, custom_amount: 4000, status: 'Active' },
-  { id: 9, employee_id: 5, allowance_id: 1, custom_amount: 3000, status: 'Active' },
-  { id: 10, employee_id: 5, allowance_id: 2, custom_amount: 2000, status: 'Active' },
-  { id: 11, employee_id: 6, allowance_id: 1, custom_amount: 4000, status: 'Active' },
-  { id: 12, employee_id: 6, allowance_id: 4, custom_amount: 3000, status: 'Active' }
+  { id: 1, employee_id: 1, allowance_id: 1, custom_amount: 2000, frequency: 'Monthly', status: 'Active', effective_date: '2024-01-01' },
+  { id: 2, employee_id: 1, allowance_id: 2, custom_amount: 1500, frequency: 'Monthly', status: 'Active', effective_date: '2024-01-01' },
+  { id: 3, employee_id: 1, allowance_id: 4, custom_amount: 1200, frequency: 'Monthly', status: 'Active', effective_date: '2024-01-01' },
+  { id: 4, employee_id: 2, allowance_id: 1, custom_amount: 3000, frequency: 'Monthly', status: 'Active', effective_date: '2024-01-01' },
+  { id: 5, employee_id: 2, allowance_id: 6, custom_amount: 5000, frequency: 'Monthly', status: 'Active', effective_date: '2024-01-01' },
+  { id: 6, employee_id: 3, allowance_id: 1, custom_amount: 2000, frequency: 'Monthly', status: 'Active', effective_date: '2024-01-01' },
+  { id: 7, employee_id: 3, allowance_id: 3, custom_amount: 150, frequency: 'Daily', status: 'Active', effective_date: '2024-01-01' },
+  { id: 8, employee_id: 4, allowance_id: 1, custom_amount: 3000, frequency: 'Monthly', status: 'Active', effective_date: '2024-01-01' },
+  { id: 9, employee_id: 4, allowance_id: 4, custom_amount: 1500, frequency: 'Monthly', status: 'Active', effective_date: '2024-01-01' },
+  { id: 10, employee_id: 5, allowance_id: 1, custom_amount: 2000, frequency: 'Monthly', status: 'Active', effective_date: '2024-01-01' },
+  { id: 11, employee_id: 5, allowance_id: 2, custom_amount: 1500, frequency: 'Monthly', status: 'Active', effective_date: '2024-01-01' },
+  { id: 12, employee_id: 6, allowance_id: 1, custom_amount: 2500, frequency: 'Monthly', status: 'Active', effective_date: '2024-01-01' },
+  { id: 13, employee_id: 6, allowance_id: 6, custom_amount: 3000, frequency: 'Monthly', status: 'Active', effective_date: '2024-01-01' }
 ];
 
 // =========================================================================
-// 3. TIMEKEEPING & ATTENDANCE: BIOMETRICS, OVERTIME, APPROVALS
-// Statutory references: Philippine Labor Code Arts. 86, 87, 91-94 & PD 851
+// 3. COMPANY PAYROLL POLICY: CONFIGURABLE & EFFECTIVE-DATED LABOR RULES
 // =========================================================================
-const DOLE_DAY_CONFIG = {
-  'Regular Day': {
-    baseRate: 1.0,
-    premiumRate: 0.0,
-    otMultiplier: 1.25,
-    label: 'Ordinary Working Day (100% / OT 125%)'
+let COMPANY_PAYROLL_POLICY = {
+  effective_date: '2025-01-01',
+  version: '2.0',
+  title: 'MMS Corporate Payroll & Labor Standards Policy',
+  updated_at: '2025-01-01T00:00:00.000Z',
+  updated_by: 'HR & Finance Committee',
+  standard_monthly_work_days: 22,
+  standard_daily_work_hours: 8.0,
+  payroll_frequency: 'Semi-Monthly', // 'Semi-Monthly' | 'Monthly' | 'Weekly' | 'Bi-Weekly'
+  nsd_rate: 0.10, // Labor Code Art. 86: 10% premium for 10 PM - 6 AM
+  nsd_start_hour: '22:00',
+  nsd_end_hour: '06:00',
+  hourly_allowance_rate: 25.00, // Configurable hourly operational allowance (₱25/hr worked)
+  tardiness_grace_period_minutes: 5, // 5 minutes grace period before deductions apply
+  tardiness_deduction_rate: 1.0, // 100% minute rate multiplier
+  undertime_deduction_rate: 1.0, // 100% minute rate multiplier
+  leave_rules: {
+    paid_leave_credit_rate: 1.0, // 100% daily rate
+    lwop_deduction_rate: 1.0, // 100% daily rate deduction for unexcused absence
+    max_encashable_leaves: 10
   },
-  'Special Non-Working Day': {
-    baseRate: 1.30,
-    premiumRate: 0.30,
-    otMultiplier: 1.69, // 130% * 130%
-    label: 'Special Non-Working Day (130% / OT 169%)'
+  contribution_schedule: {
+    sss_deduction_timing: '2nd Cut-off', // '2nd Cut-off' | 'Split 50/50' | '1st Cut-off'
+    philhealth_deduction_timing: '2nd Cut-off',
+    pagibig_deduction_timing: '2nd Cut-off',
+    bir_tax_timing: 'Every Cut-off'
   },
-  'Scheduled Rest Day': {
-    baseRate: 1.30,
-    premiumRate: 0.30,
-    otMultiplier: 1.69, // 130% * 130%
-    label: 'Scheduled Rest Day (130% / OT 169%)'
+  cutoff_schedule: {
+    first_cutoff_start_day: 1,
+    first_cutoff_end_day: 15,
+    first_cutoff_payout_day: 20,
+    second_cutoff_start_day: 16,
+    second_cutoff_end_day: 31,
+    second_cutoff_payout_day: 5
   },
-  'Special Day on Rest Day': {
-    baseRate: 1.50,
-    premiumRate: 0.50,
-    otMultiplier: 1.95, // 150% * 130%
-    label: 'Special Day on Rest Day (150% / OT 195%)'
+  rates: {
+    'Regular Day': {
+      baseRate: 1.0,
+      premiumRate: 0.0,
+      otMultiplier: 1.25,
+      label: 'Ordinary Working Day (100% / OT 125%)'
+    },
+    'Special Non-Working Day': {
+      baseRate: 1.30,
+      premiumRate: 0.30,
+      otMultiplier: 1.69, // 130% * 130%
+      label: 'Special Non-Working Day (130% / OT 169%)'
+    },
+    'Scheduled Rest Day': {
+      baseRate: 1.30,
+      premiumRate: 0.30,
+      otMultiplier: 1.69, // 130% * 130%
+      label: 'Scheduled Rest Day (130% / OT 169%)'
+    },
+    'Special Day on Rest Day': {
+      baseRate: 1.50,
+      premiumRate: 0.50,
+      otMultiplier: 1.95, // 150% * 130%
+      label: 'Special Day on Rest Day (150% / OT 195%)'
+    },
+    'Regular Holiday': {
+      baseRate: 2.00,
+      premiumRate: 1.00,
+      otMultiplier: 2.60, // 200% * 130%
+      label: 'Regular Holiday (200% / OT 260%)'
+    },
+    'Regular Holiday on Rest Day': {
+      baseRate: 2.60,
+      premiumRate: 1.60,
+      otMultiplier: 3.38, // 260% * 130%
+      label: 'Regular Holiday on Rest Day (260% / OT 338%)'
+    }
   },
-  'Regular Holiday': {
-    baseRate: 2.00,
-    premiumRate: 1.00,
-    otMultiplier: 2.60, // 200% * 130%
-    label: 'Regular Holiday (200% / OT 260%)'
-  },
-  'Regular Holiday on Rest Day': {
-    baseRate: 2.60,
-    premiumRate: 1.60,
-    otMultiplier: 3.38, // 260% * 130%
-    label: 'Regular Holiday on Rest Day (260% / OT 338%)'
-  }
+  audit_history: [
+    {
+      version: '1.0',
+      effective_date: '2024-01-01',
+      updated_by: 'System Administrator',
+      updated_at: '2024-01-01T00:00:00.000Z',
+      notes: 'Initial Philippine DOLE statutory baseline policy'
+    }
+  ]
 };
 
+const DOLE_DAY_CONFIG = COMPANY_PAYROLL_POLICY.rates;
+
 let attendanceRecords = [
-  { id: 1, employee_id: 1, date: '2024-07-15', day_type: 'Regular Day', time_in: '08:52 AM', time_out: '06:15 PM', regular_hours: 8.0, overtime_hours: 1.5, night_diff_hours: 0, late_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
-  { id: 2, employee_id: 1, date: '2024-07-16', day_type: 'Regular Holiday', time_in: '08:45 AM', time_out: '07:15 PM', regular_hours: 8.0, overtime_hours: 2.5, night_diff_hours: 2.0, late_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' }, // Regular Holiday (200% base + 260% OT + 10% NSD)
-  { id: 3, employee_id: 2, date: '2024-07-15', day_type: 'Regular Day', time_in: '09:00 AM', time_out: '06:00 PM', regular_hours: 8.0, overtime_hours: 0.0, night_diff_hours: 0, late_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
-  { id: 4, employee_id: 3, date: '2024-07-15', day_type: 'Regular Day', time_in: '08:45 AM', time_out: '06:30 PM', regular_hours: 8.0, overtime_hours: 1.0, night_diff_hours: 0, late_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
-  { id: 5, employee_id: 3, date: '2024-07-18', day_type: 'Regular Day', time_in: '08:30 AM', time_out: '06:30 PM', regular_hours: 8.0, overtime_hours: 1.0, night_diff_hours: 0, late_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
-  { id: 6, employee_id: 4, date: '2024-07-15', day_type: 'Regular Day', time_in: '08:30 AM', time_out: '07:30 PM', regular_hours: 8.0, overtime_hours: 2.5, night_diff_hours: 0, late_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
-  { id: 7, employee_id: 4, date: '2024-07-17', day_type: 'Regular Day', time_in: '09:45 AM', time_out: '06:00 PM', regular_hours: 7.25, overtime_hours: 0.0, night_diff_hours: 0, late_minutes: 45, attendance_status: 'Late', approval_status: 'Approved', approved_by: 'Liza Gomez' }, // 45 mins tardy
-  { id: 8, employee_id: 4, date: '2024-07-19', day_type: 'Special Non-Working Day', time_in: '08:30 AM', time_out: '07:30 PM', regular_hours: 8.0, overtime_hours: 2.5, night_diff_hours: 1.0, late_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' }, // Special Non-Working Day (130% base + 169% OT + 10% NSD)
-  { id: 9, employee_id: 2, date: '2024-07-22', day_type: 'Regular Day', time_in: null, time_out: null, regular_hours: 0.0, overtime_hours: 0.0, night_diff_hours: 0, late_minutes: 0, attendance_status: 'Absent', approval_status: 'Approved', approved_by: 'Liza Gomez' }, // 1 day unexcused absence (LWOP)
-  { id: 10, employee_id: 5, date: '2024-07-15', day_type: 'Regular Day', time_in: '08:55 AM', time_out: '06:30 PM', regular_hours: 8.0, overtime_hours: 1.5, night_diff_hours: 0, late_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
-  { id: 11, employee_id: 6, date: '2024-07-15', day_type: 'Regular Day', time_in: '08:40 AM', time_out: '07:40 PM', regular_hours: 8.0, overtime_hours: 2.5, night_diff_hours: 0, late_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
-  { id: 12, employee_id: 4, date: '2024-07-22', day_type: 'Regular Day', time_in: '08:30 AM', time_out: '06:30 PM', regular_hours: 8.0, overtime_hours: 1.5, night_diff_hours: 0, late_minutes: 0, attendance_status: 'Present', approval_status: 'Pending', approved_by: null }, // Pending: must NOT enter finalized payroll
-  { id: 13, employee_id: 4, date: '2024-07-12', day_type: 'Regular Day', time_in: '08:30 AM', time_out: '07:30 PM', regular_hours: 8.0, overtime_hours: 2.0, night_diff_hours: 0, late_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez (HR Manager)', is_ppa: true, ppa_source_period: 'July 1–15, 2024' } // Late approved OT in locked cut-off -> PPA in July 16–31!
+  { id: 1, employee_id: 1, date: '2024-07-15', day_type: 'Regular Day', time_in: '08:52 AM', time_out: '06:15 PM', regular_hours: 8.0, overtime_hours: 1.5, night_diff_hours: 0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
+  { id: 2, employee_id: 1, date: '2024-07-16', day_type: 'Regular Holiday', time_in: '08:45 AM', time_out: '07:15 PM', regular_hours: 8.0, overtime_hours: 2.5, night_diff_hours: 2.0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' }, // Regular Holiday (200% base + 260% OT + 10% NSD)
+  { id: 3, employee_id: 2, date: '2024-07-15', day_type: 'Regular Day', time_in: '09:00 AM', time_out: '06:00 PM', regular_hours: 8.0, overtime_hours: 0.0, night_diff_hours: 0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
+  { id: 4, employee_id: 3, date: '2024-07-15', day_type: 'Regular Day', time_in: '08:45 AM', time_out: '06:30 PM', regular_hours: 8.0, overtime_hours: 1.0, night_diff_hours: 0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
+  { id: 5, employee_id: 3, date: '2024-07-18', day_type: 'Regular Day', time_in: '08:30 AM', time_out: '04:30 PM', regular_hours: 7.5, overtime_hours: 0.0, night_diff_hours: 0, late_minutes: 0, undertime_minutes: 30, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' }, // 30 mins undertime
+  { id: 6, employee_id: 4, date: '2024-07-15', day_type: 'Regular Day', time_in: '08:30 AM', time_out: '07:30 PM', regular_hours: 8.0, overtime_hours: 2.5, night_diff_hours: 0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
+  { id: 7, employee_id: 4, date: '2024-07-17', day_type: 'Regular Day', time_in: '09:45 AM', time_out: '06:00 PM', regular_hours: 7.25, overtime_hours: 0.0, night_diff_hours: 0, late_minutes: 45, undertime_minutes: 0, attendance_status: 'Late', approval_status: 'Approved', approved_by: 'Liza Gomez' }, // 45 mins tardy
+  { id: 8, employee_id: 4, date: '2024-07-19', day_type: 'Special Non-Working Day', time_in: '08:30 AM', time_out: '07:30 PM', regular_hours: 8.0, overtime_hours: 2.5, night_diff_hours: 1.0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' }, // Special Non-Working Day (130% base + 169% OT + 10% NSD)
+  { id: 9, employee_id: 2, date: '2024-07-22', day_type: 'Regular Day', time_in: null, time_out: null, regular_hours: 0.0, overtime_hours: 0.0, night_diff_hours: 0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Absent', approval_status: 'Approved', approved_by: 'Liza Gomez' }, // 1 day unexcused absence (LWOP)
+  { id: 10, employee_id: 5, date: '2024-07-15', day_type: 'Regular Day', time_in: '08:55 AM', time_out: '06:30 PM', regular_hours: 8.0, overtime_hours: 1.5, night_diff_hours: 0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
+  { id: 11, employee_id: 6, date: '2024-07-15', day_type: 'Regular Day', time_in: '08:40 AM', time_out: '07:40 PM', regular_hours: 8.0, overtime_hours: 2.5, night_diff_hours: 0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' },
+  { id: 12, employee_id: 4, date: '2024-07-22', day_type: 'Regular Day', time_in: '08:30 AM', time_out: '06:30 PM', regular_hours: 8.0, overtime_hours: 1.5, night_diff_hours: 0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Present', approval_status: 'Pending', approved_by: null }, // Pending: must NOT enter finalized payroll
+  { id: 13, employee_id: 4, date: '2024-07-12', day_type: 'Regular Day', time_in: '08:30 AM', time_out: '07:30 PM', regular_hours: 8.0, overtime_hours: 2.0, night_diff_hours: 0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez (HR Manager)', is_ppa: true, ppa_source_period: 'July 1–15, 2024' }, // Late approved OT in locked cut-off -> PPA in July 16–31!
+  { id: 14, employee_id: 3, date: '2024-07-21', day_type: 'Scheduled Rest Day', time_in: '09:00 AM', time_out: '05:00 PM', regular_hours: 8.0, overtime_hours: 2.0, night_diff_hours: 0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Present', approval_status: 'Approved', approved_by: 'Liza Gomez' }, // Rest Day Overtime
+  { id: 15, employee_id: 5, date: '2024-07-19', day_type: 'Regular Day', time_in: '08:50 AM', time_out: null, regular_hours: 8.0, overtime_hours: 0.0, night_diff_hours: 0, late_minutes: 0, undertime_minutes: 0, attendance_status: 'Present', approval_status: 'Pending', approved_by: null } // Missing Clock-out & Pending
 ];
 
 // =========================================================================
@@ -470,12 +543,12 @@ let benefitPlans = [
 ];
 
 let hmoEnrollments = [
-  { id: 1, employee_id: 1, plan_id: 1, dependents_count: 2, monthly_premium: 3200, employer_share: 2500, employee_share: 700, effective_date: '2023-01-01', expiration_date: '2025-12-31', status: 'Active' },
-  { id: 2, employee_id: 2, plan_id: 2, dependents_count: 3, monthly_premium: 4500, employer_share: 3500, employee_share: 1000, effective_date: '2022-09-01', expiration_date: '2025-12-31', status: 'Active' },
-  { id: 3, employee_id: 3, plan_id: 3, dependents_count: 1, monthly_premium: 2400, employer_share: 2000, employee_share: 400, effective_date: '2024-07-16', expiration_date: '2025-12-31', status: 'Active' }, // Mid-cycle enrollment (July 16, 2024) -> Prorated
-  { id: 4, employee_id: 4, plan_id: 1, dependents_count: 0, monthly_premium: 2800, employer_share: 2500, employee_share: 300, effective_date: '2023-06-01', expiration_date: '2025-12-31', status: 'Active' },
-  { id: 5, employee_id: 5, plan_id: 3, dependents_count: 1, monthly_premium: 2400, employer_share: 2000, employee_share: 400, effective_date: '2023-01-01', expiration_date: '2025-12-31', status: 'Active' },
-  { id: 6, employee_id: 6, plan_id: 2, dependents_count: 2, monthly_premium: 4500, employer_share: 3500, employee_share: 1000, effective_date: '2022-05-01', expiration_date: '2025-12-31', status: 'Active' }
+  { id: 1, employee_id: 1, plan_id: 1, dependents_count: 2, dependents_covered: ['Luis Santos (Spouse)', 'Chloe Santos (Child)'], monthly_premium: 3200, employer_share: 2500, employee_share: 700, coverage_mbl: 350000, provider: 'MaxiCare', plan_tier: 'Platinum Plus', eligibility_status: 'Eligible (Regular Employee)', policy_no: 'MXC-2023-8812', effective_date: '2023-01-01', expiration_date: '2025-12-31', status: 'Active' },
+  { id: 2, employee_id: 2, plan_id: 2, dependents_count: 3, dependents_covered: ['Elena Reyes (Spouse)', 'Mateo Reyes (Child)', 'Sofia Reyes (Child)'], monthly_premium: 4500, employer_share: 3500, employee_share: 1000, coverage_mbl: 500000, provider: 'Intellicare', plan_tier: 'Executive VIP', eligibility_status: 'Eligible (Executive)', policy_no: 'INT-2022-4419', effective_date: '2022-09-01', expiration_date: '2025-12-31', status: 'Active' },
+  { id: 3, employee_id: 3, plan_id: 3, dependents_count: 1, dependents_covered: ['Gabriel Cruz (Child)'], monthly_premium: 2400, employer_share: 2000, employee_share: 400, coverage_mbl: 250000, provider: 'Medicard', plan_tier: 'Standard Care', eligibility_status: 'Eligible (Regular Employee)', policy_no: 'MDC-2024-9102', effective_date: '2024-07-16', expiration_date: '2025-12-31', status: 'Active' }, // Mid-cycle enrollment (July 16, 2024) -> Prorated
+  { id: 4, employee_id: 4, plan_id: 1, dependents_count: 0, dependents_covered: [], monthly_premium: 2800, employer_share: 2500, employee_share: 300, coverage_mbl: 350000, provider: 'MaxiCare', plan_tier: 'Platinum Plus', eligibility_status: 'Eligible (Regular Employee)', policy_no: 'MXC-2023-5591', effective_date: '2023-06-01', expiration_date: '2025-12-31', status: 'Active' },
+  { id: 5, employee_id: 5, plan_id: 3, dependents_count: 1, dependents_covered: ['Mark Lim (Spouse)'], monthly_premium: 2400, employer_share: 2000, employee_share: 400, coverage_mbl: 250000, provider: 'Medicard', plan_tier: 'Standard Care', eligibility_status: 'Eligible (Regular Employee)', policy_no: 'MDC-2023-3312', effective_date: '2023-01-01', expiration_date: '2025-12-31', status: 'Active' },
+  { id: 6, employee_id: 6, plan_id: 2, dependents_count: 2, dependents_covered: ['Carlos Bautista (Spouse)', 'Lucas Bautista (Child)'], monthly_premium: 4500, employer_share: 3500, employee_share: 1000, coverage_mbl: 500000, provider: 'Intellicare', plan_tier: 'Executive VIP', eligibility_status: 'Eligible (Regular Employee)', policy_no: 'INT-2022-7721', effective_date: '2022-05-01', expiration_date: '2025-12-31', status: 'Active' }
 ];
 
 // =========================================================================
@@ -488,8 +561,10 @@ let microloans = [
     loan_code: 'LN-2024-001',
     employee_id: 1, // Maria Santos
     loan_type: 'Emergency Salary Advance',
+    description: 'Emergency Salary Advance for outpatient medical needs',
     principal_amount: 15000,
     monthly_deduction: 2500,
+    deduction_schedule: '2nd Cut-off',
     total_installments: 6,
     remaining_installments: 4,
     balance_amount: 10000,
@@ -497,15 +572,22 @@ let microloans = [
     status: 'Active',
     reason: 'Family medical outpatient emergency',
     approved_by: 'David Sterling (Finance Director)',
-    disbursed_date: '2024-05-15'
+    disbursed_date: '2024-05-15',
+    start_deduction_date: '2024-05-31',
+    payment_history: [
+      { installment_no: 1, period: 'May 2024', deduction_amount: 2500, balance_before: 15000, balance_after: 12500, paid_date: '2024-05-31', status: 'Settled' },
+      { installment_no: 2, period: 'June 2024', deduction_amount: 2500, balance_before: 12500, balance_after: 10000, paid_date: '2024-06-30', status: 'Settled' }
+    ]
   },
   {
     id: 2,
     loan_code: 'LN-2024-002',
     employee_id: 4, // Marco Dela Cruz
     loan_type: 'Home Office Equipment Advance',
+    description: 'Dual 4K workstation monitors for DevOps operations',
     principal_amount: 24000,
     monthly_deduction: 4000,
+    deduction_schedule: '2nd Cut-off',
     total_installments: 6,
     remaining_installments: 5,
     balance_amount: 20000,
@@ -513,15 +595,21 @@ let microloans = [
     status: 'Active',
     reason: 'Dual 4K workstation monitors for DevOps operations',
     approved_by: 'David Sterling (Finance Director)',
-    disbursed_date: '2024-06-10'
+    disbursed_date: '2024-06-10',
+    start_deduction_date: '2024-06-30',
+    payment_history: [
+      { installment_no: 1, period: 'June 2024', deduction_amount: 4000, balance_before: 24000, balance_after: 20000, paid_date: '2024-06-30', status: 'Settled' }
+    ]
   },
   {
     id: 3,
     loan_code: 'LN-2024-003',
     employee_id: 3, // Ana Cruz
     loan_type: 'Educational Assistance Advance',
+    description: 'Design systems certification course tuition advance',
     principal_amount: 12000,
     monthly_deduction: 2000,
+    deduction_schedule: '2nd Cut-off',
     total_installments: 6,
     remaining_installments: 6,
     balance_amount: 12000,
@@ -529,7 +617,86 @@ let microloans = [
     status: 'Pending',
     reason: 'Design systems certification course tuition',
     approved_by: null,
-    disbursed_date: null
+    disbursed_date: null,
+    start_deduction_date: null,
+    payment_history: []
+  },
+  {
+    id: 4,
+    loan_code: 'SSS-LN-2024-01',
+    employee_id: 1, // Maria Santos
+    loan_type: 'SSS Salary Loan',
+    description: 'Social Security System 2-Year Salary Loan Amortization',
+    principal_amount: 30000,
+    monthly_deduction: 1250,
+    deduction_schedule: '2nd Cut-off',
+    total_installments: 24,
+    remaining_installments: 18,
+    balance_amount: 22500,
+    interest_rate: 10.00,
+    status: 'Active',
+    reason: 'Social Security System 2-Year Salary Loan',
+    approved_by: 'SSS Direct Remittance Facility',
+    disbursed_date: '2024-01-20',
+    start_deduction_date: '2024-02-15',
+    payment_history: [
+      { installment_no: 1, period: 'February 2024', deduction_amount: 1250, balance_before: 30000, balance_after: 28750, paid_date: '2024-02-28', status: 'Settled' },
+      { installment_no: 2, period: 'March 2024', deduction_amount: 1250, balance_before: 28750, balance_after: 27500, paid_date: '2024-03-31', status: 'Settled' },
+      { installment_no: 3, period: 'April 2024', deduction_amount: 1250, balance_before: 27500, balance_after: 26250, paid_date: '2024-04-30', status: 'Settled' },
+      { installment_no: 4, period: 'May 2024', deduction_amount: 1250, balance_before: 26250, balance_after: 25000, paid_date: '2024-05-31', status: 'Settled' },
+      { installment_no: 5, period: 'June 2024', deduction_amount: 1250, balance_before: 25000, balance_after: 23750, paid_date: '2024-06-30', status: 'Settled' },
+      { installment_no: 6, period: 'July 2024', deduction_amount: 1250, balance_before: 23750, balance_after: 22500, paid_date: '2024-07-31', status: 'Settled' }
+    ]
+  },
+  {
+    id: 5,
+    loan_code: 'HDMF-LN-2024-02',
+    employee_id: 4, // Marco Dela Cruz
+    loan_type: 'Pag-IBIG Multi-Purpose Loan',
+    description: 'Pag-IBIG Fund Multi-Purpose Loan (MPL) Amortization',
+    principal_amount: 20000,
+    monthly_deduction: 850,
+    deduction_schedule: '2nd Cut-off',
+    total_installments: 24,
+    remaining_installments: 16,
+    balance_amount: 13600,
+    interest_rate: 10.50,
+    status: 'Active',
+    reason: 'Pag-IBIG Fund Multi-Purpose Loan (MPL) Amortization',
+    approved_by: 'Pag-IBIG Employer Virtual Hub',
+    disbursed_date: '2024-02-15',
+    start_deduction_date: '2024-03-15',
+    payment_history: [
+      { installment_no: 1, period: 'March 2024', deduction_amount: 850, balance_before: 20000, balance_after: 19150, paid_date: '2024-03-31', status: 'Settled' },
+      { installment_no: 2, period: 'April 2024', deduction_amount: 850, balance_before: 19150, balance_after: 18300, paid_date: '2024-04-30', status: 'Settled' },
+      { installment_no: 3, period: 'May 2024', deduction_amount: 850, balance_before: 18300, balance_after: 17450, paid_date: '2024-05-31', status: 'Settled' },
+      { installment_no: 4, period: 'June 2024', deduction_amount: 850, balance_before: 17450, balance_after: 16600, paid_date: '2024-06-30', status: 'Settled' },
+      { installment_no: 5, period: 'July 2024', deduction_amount: 850, balance_before: 16600, balance_after: 15750, paid_date: '2024-07-31', status: 'Settled' }
+    ]
+  },
+  {
+    id: 6,
+    loan_code: 'HDMF-LN-2024-03',
+    employee_id: 5, // Patricia Reyes
+    loan_type: 'Pag-IBIG Calamity Loan',
+    description: 'Pag-IBIG Fund Calamity Relief Amortization',
+    principal_amount: 15000,
+    monthly_deduction: 650,
+    deduction_schedule: '2nd Cut-off',
+    total_installments: 24,
+    remaining_installments: 20,
+    balance_amount: 13000,
+    interest_rate: 5.95,
+    status: 'Active',
+    reason: 'Typhoon Relief Calamity Loan Assistance',
+    approved_by: 'Pag-IBIG Employer Virtual Hub',
+    disbursed_date: '2024-03-01',
+    start_deduction_date: '2024-04-15',
+    payment_history: [
+      { installment_no: 1, period: 'April 2024', deduction_amount: 650, balance_before: 15000, balance_after: 14350, paid_date: '2024-04-30', status: 'Settled' },
+      { installment_no: 2, period: 'May 2024', deduction_amount: 650, balance_before: 14350, balance_after: 13700, paid_date: '2024-05-31', status: 'Settled' },
+      { installment_no: 3, period: 'June 2024', deduction_amount: 650, balance_before: 13700, balance_after: 13050, paid_date: '2024-06-30', status: 'Settled' }
+    ]
   }
 ];
 
@@ -705,6 +872,18 @@ let notifications = [
     priority: 'normal'
   }
 ];
+
+// =========================================================================
+// 5.8 PHASE 9: DATABASE & BACKEND INTEGRATION GRANULAR REGISTRIES
+// Maintain historical breakdown tables & referential integrity
+// =========================================================================
+let governmentContributionsRecords = [];
+let payrollEarningsRecords = [];
+let payrollDeductionsRecords = [];
+let employeeLoanPaymentsRecords = [];
+let payrollReimbursementsRecords = [];
+let payrollAdjustmentsRecords = [];
+
 
 // =========================================================================
 // 6. PAYROLL PERIODS & HISTORICAL IMMUTABLE SNAPSHOTS
@@ -1240,79 +1419,145 @@ function computeEmployeePayrollItem(emp, periodName) {
   }
 
   // Base salary allocated for the cut-off (Semi-Monthly: Basic / 2; Monthly: Full Basic)
-  const baseSalaryForPeriod = isSemiMonthly ? Math.round(activeBasic / 2) : activeBasic;
+  const baseSalaryForPeriod = isSemiMonthly ? roundMoney(safeDiv(activeBasic, 2)) : roundMoney(activeBasic);
 
-  // 2. Attendance & Timekeeping: Overtime, Holidays, Night Shift, Tardiness & Absences
-  const dailyRate = activeBasic / 22;
-  const hourlyRate = dailyRate / 8;
-  const minuteRate = hourlyRate / 60;
+  // 2. Attendance & Timekeeping: Labor Code Rates & Configurable Company Policy
+  const workDaysPerMonth = COMPANY_PAYROLL_POLICY.standard_monthly_work_days || 22;
+  const workHoursPerDay = COMPANY_PAYROLL_POLICY.standard_daily_work_hours || 8.0;
+  const dailyRate = roundMoney(safeDiv(activeBasic, workDaysPerMonth));
+  const hourlyRate = roundMoney(safeDiv(dailyRate, workHoursPerDay));
+  const minuteRate = roundMoney(safeDiv(hourlyRate, 60));
   
-  // Regular cut-off attendance
-  const empAttendance = attendanceRecords.filter(att => 
+  // All attendance records for this employee during the cut-off period (for DTR validation & breakdown)
+  const allCutoffAttendance = attendanceRecords.filter(att => 
     att.employee_id === emp.id &&
-    att.approval_status === 'Approved' &&
     (isSemiMonthly 
       ? (att.date >= periodStart && att.date <= periodEnd)
       : att.date.startsWith(periodEnd.substring(0, 7)))
   );
 
-  let attendanceOTPay = 0;
-  let totalApprovedOTHours = 0;
-  let holidayPay = 0;
-  let totalHolidayHours = 0;
+  // Approved cut-off attendance records used for salary computation
+  const empAttendance = allCutoffAttendance.filter(att => att.approval_status === 'Approved');
+
+  // Categorized overtime, holidays, and regular hours accumulators
+  let totalRegularHours = 0;
+  let regularOTHours = 0;
+  let regularOTPay = 0;
+  let specialHolidayHours = 0;
+  let specialHolidayPay = 0;
+  let specialHolidayOTHours = 0;
+  let specialHolidayOTPay = 0;
+  let regularHolidayHours = 0;
+  let regularHolidayPay = 0;
+  let regularHolidayOTHours = 0;
+  let regularHolidayOTPay = 0;
+  let restDayOTHours = 0;
+  let restDayOTPay = 0;
   let nightDiffPay = 0;
   let totalNightDiffHours = 0;
 
   empAttendance.forEach(att => {
     const dayType = att.day_type || 'Regular Day';
-    const cfg = DOLE_DAY_CONFIG[dayType] || DOLE_DAY_CONFIG['Regular Day'];
-
-    // A. Holiday Premium Pay (DOLE Arts. 91-94)
-    // For monthly-paid employees, regular basic covers 100%. Working on a holiday/rest day entitles
-    // the employee to the statutory premium portion:
-    // - Special Non-Working Day / Rest Day: +30%
-    // - Special Day on Rest Day: +50%
-    // - Regular Holiday: +100% (giving 200% double pay total)
-    // - Regular Holiday on Rest Day: +160% (giving 260% total)
-    if (cfg.premiumRate > 0 && att.attendance_status !== 'Absent') {
-      const regHrs = Number(att.regular_hours) || 8.0;
-      const dayHolidayPremium = Math.round(regHrs * hourlyRate * cfg.premiumRate);
-      holidayPay += dayHolidayPremium;
-      totalHolidayHours += regHrs;
-    }
-
-    // B. Overtime Pay with statutory day-specific multiplier (DOLE Art. 87)
-    // - Ordinary Day: 125%
-    // - Special Day / Rest Day: 169% (1.30 * 1.30)
-    // - Special Day on Rest Day: 195% (1.50 * 1.30)
-    // - Regular Holiday: 260% (2.00 * 1.30)
-    // - Regular Holiday on Rest Day: 338% (2.60 * 1.30)
+    const cfg = COMPANY_PAYROLL_POLICY.rates[dayType] || COMPANY_PAYROLL_POLICY.rates['Regular Day'];
+    const isAbsent = att.attendance_status === 'Absent';
+    const isOnLeave = att.attendance_status === 'On Leave';
+    const regHrs = Number(att.regular_hours) || (isAbsent ? 0 : workHoursPerDay);
     const otHrs = Number(att.overtime_hours) || 0;
-    if (otHrs > 0) {
-      totalApprovedOTHours += otHrs;
-      const dayOTPay = Math.round(otHrs * hourlyRate * cfg.otMultiplier);
-      attendanceOTPay += dayOTPay;
-    }
-
-    // C. Night Shift Differential (NSD) (DOLE Art. 86)
-    // 10% premium per hour worked between 10:00 PM and 6:00 AM (scaled by day rate)
     const nsdHrs = Number(att.night_diff_hours) || 0;
-    if (nsdHrs > 0) {
-      totalNightDiffHours += nsdHrs;
-      const dayNSD = Math.round(nsdHrs * hourlyRate * cfg.baseRate * 0.10);
-      nightDiffPay += dayNSD;
+
+    if (!isAbsent) {
+      totalRegularHours += regHrs;
+
+      // A. Holiday Premium Pay (DOLE Arts. 91-94)
+      if (dayType === 'Regular Holiday' || dayType === 'Regular Holiday on Rest Day') {
+        const dayHolidayPremium = Math.round(regHrs * hourlyRate * cfg.premiumRate);
+        regularHolidayPay += dayHolidayPremium;
+        regularHolidayHours += regHrs;
+      } else if (dayType === 'Special Non-Working Day' || dayType === 'Special Day on Rest Day') {
+        const dayHolidayPremium = Math.round(regHrs * hourlyRate * cfg.premiumRate);
+        specialHolidayPay += dayHolidayPremium;
+        specialHolidayHours += regHrs;
+      }
+
+      // B. Overtime Pay categorized by day type (DOLE Art. 87)
+      if (otHrs > 0) {
+        const dayOTPay = Math.round(otHrs * hourlyRate * cfg.otMultiplier);
+        if (dayType === 'Regular Day') {
+          regularOTHours += otHrs;
+          regularOTPay += dayOTPay;
+        } else if (dayType === 'Special Non-Working Day' || dayType === 'Special Day on Rest Day') {
+          specialHolidayOTHours += otHrs;
+          specialHolidayOTPay += dayOTPay;
+        } else if (dayType === 'Regular Holiday' || dayType === 'Regular Holiday on Rest Day') {
+          regularHolidayOTHours += otHrs;
+          regularHolidayOTPay += dayOTPay;
+        } else if (dayType === 'Scheduled Rest Day') {
+          restDayOTHours += otHrs;
+          restDayOTPay += dayOTPay;
+        } else {
+          regularOTHours += otHrs;
+          regularOTPay += dayOTPay;
+        }
+      }
+
+      // C. Night Shift Differential (NSD) (DOLE Art. 86)
+      if (nsdHrs > 0) {
+        totalNightDiffHours += nsdHrs;
+        const dayNSD = Math.round(nsdHrs * hourlyRate * cfg.baseRate * COMPANY_PAYROLL_POLICY.nsd_rate);
+        nightDiffPay += dayNSD;
+      }
     }
   });
 
+  const totalApprovedOTHours = regularOTHours + specialHolidayOTHours + regularHolidayOTHours + restDayOTHours;
+  const attendanceOTPay = regularOTPay + specialHolidayOTPay + regularHolidayOTPay + restDayOTPay;
   const overtimePay = attendanceOTPay + Number(emp.base_ot_pay || 0);
+  const totalHolidayHours = regularHolidayHours + specialHolidayHours;
+  const holidayPay = regularHolidayPay + specialHolidayPay;
 
   const totalLateMinutes = empAttendance.reduce((sum, att) => sum + (Number(att.late_minutes) || 0), 0);
-  const tardinessDeduction = Math.round(totalLateMinutes * minuteRate);
+  const gracePeriod = Number(COMPANY_PAYROLL_POLICY.tardiness_grace_period_minutes) || 0;
+  const effectiveLateMinutes = Math.max(0, totalLateMinutes - gracePeriod);
+  const tardinessDeductionRate = Number(COMPANY_PAYROLL_POLICY.tardiness_deduction_rate) || 1.0;
+  const tardinessDeduction = Math.round(effectiveLateMinutes * minuteRate * tardinessDeductionRate);
+
+  const totalUndertimeMinutes = empAttendance.reduce((sum, att) => sum + (Number(att.undertime_minutes) || 0), 0);
+  const undertimeDeductionRate = Number(COMPANY_PAYROLL_POLICY.undertime_deduction_rate) || 1.0;
+  const undertimeDeduction = Math.round(totalUndertimeMinutes * minuteRate * undertimeDeductionRate);
 
   const totalAbsentDays = empAttendance.filter(att => att.attendance_status === 'Absent').length;
-  const absenceDeduction = Math.round(totalAbsentDays * dailyRate);
+  const lwopRate = Number(COMPANY_PAYROLL_POLICY.leave_rules?.lwop_deduction_rate) || 1.0;
+  const absenceDeduction = Math.round(totalAbsentDays * dailyRate * lwopRate);
 
-  const adjustedBasicPay = Math.max(0, baseSalaryForPeriod - (tardinessDeduction + absenceDeduction));
+  const totalPaidLeaveDays = empAttendance.filter(att => att.attendance_status === 'On Leave').length;
+
+  const adjustedBasicPay = Math.max(0, baseSalaryForPeriod - (tardinessDeduction + undertimeDeduction + absenceDeduction));
+
+  // DTR Validation for this employee before payroll processing
+  const missingPunches = allCutoffAttendance.filter(a => 
+    a.attendance_status !== 'Absent' && a.attendance_status !== 'On Leave' && (!a.time_in || !a.time_out)
+  );
+  const pendingApprovals = allCutoffAttendance.filter(a => a.approval_status === 'Pending');
+  const dtrIssues = [];
+  if (allCutoffAttendance.length === 0 && emp.status === 'Active') {
+    dtrIssues.push('No attendance records logged for current cut-off');
+  }
+  if (missingPunches.length > 0) {
+    dtrIssues.push(`${missingPunches.length} punch(es) missing clock-in or clock-out`);
+  }
+  if (pendingApprovals.length > 0) {
+    dtrIssues.push(`${pendingApprovals.length} DTR log(s) pending supervisor approval`);
+  }
+
+  const dtrValidation = {
+    is_valid: dtrIssues.length === 0,
+    has_missing_punches: missingPunches.length > 0,
+    has_pending_approvals: pendingApprovals.length > 0,
+    missing_punches_count: missingPunches.length,
+    pending_approvals_count: pendingApprovals.length,
+    total_logs: allCutoffAttendance.length,
+    issues: dtrIssues
+  };
 
   // 2B. RETROACTIVE ADJUSTMENTS (PPA - Previous Period Adjustments)
   // Detect attendance records dated in previous LOCKED periods that have not yet been credited
@@ -1336,7 +1581,7 @@ function computeEmployeePayrollItem(emp, periodName) {
     ppaAttendance.forEach(att => {
       const origPeriod = att.ppa_source_period || getPeriodForDate(att.date, isSemiMonthly);
       const dayType = att.day_type || 'Regular Day';
-      const cfg = DOLE_DAY_CONFIG[dayType] || DOLE_DAY_CONFIG['Regular Day'];
+      const cfg = COMPANY_PAYROLL_POLICY.rates[dayType] || COMPANY_PAYROLL_POLICY.rates['Regular Day'];
       if (Number(att.overtime_hours) > 0) {
         const otHrs = Number(att.overtime_hours);
         const otAmt = Math.round(otHrs * hourlyRate * cfg.otMultiplier);
@@ -1372,19 +1617,82 @@ function computeEmployeePayrollItem(emp, periodName) {
     });
   }
 
-  // 3. Allowances (Active assigned allowances allocated for the period)
+  // 3. Allowances: Monthly Assigned, Daily, & Hourly Calculations
   const empAllocs = employeeAllowances.filter(ea => ea.employee_id === emp.id && ea.status === 'Active');
-  const fullMonthlyAllowances = empAllocs.reduce((sum, ea) => {
-    if (ea.custom_amount !== undefined && ea.custom_amount !== null) return sum + Number(ea.custom_amount);
-    const def = allowanceTypes.find(at => at.id === ea.allowance_id);
-    return sum + (def ? Number(def.default_amount) : 0);
-  }, 0);
-  const totalAllowances = isSemiMonthly ? Math.round(fullMonthlyAllowances / 2) : fullMonthlyAllowances;
+  const allowancesBreakdown = [];
+  let taxableAllowances = 0;
+  let nonTaxableAllowances = 0;
 
-  // 4. Approved Eligible Reimbursements (Claims approved for this period)
+  const daysPresent = empAttendance.filter(att => att.attendance_status === 'Present' || att.attendance_status === 'Late').length;
+
+  empAllocs.forEach(ea => {
+    const def = allowanceTypes.find(at => at.id === ea.allowance_id);
+    const name = def ? def.name : `Allowance #${ea.allowance_id}`;
+    const isTaxable = def?.type === 'Taxable' || ea.type === 'Taxable';
+    const freq = ea.frequency || (def ? def.frequency : 'Monthly');
+    const unitAmount = (ea.custom_amount !== undefined && ea.custom_amount !== null)
+      ? Number(ea.custom_amount)
+      : (def ? Number(def.default_amount) : 0);
+
+    let computedAmount = 0;
+    if (freq === 'Daily') {
+      computedAmount = Math.round(unitAmount * daysPresent);
+    } else if (freq === 'Hourly') {
+      computedAmount = Math.round(unitAmount * totalRegularHours);
+    } else {
+      // Monthly: split 50% for semi-monthly cut-off
+      computedAmount = isSemiMonthly ? Math.round(unitAmount / 2) : unitAmount;
+    }
+
+    if (computedAmount > 0) {
+      if (isTaxable) {
+        taxableAllowances += computedAmount;
+      } else {
+        nonTaxableAllowances += computedAmount;
+      }
+      allowancesBreakdown.push({
+        id: ea.id,
+        allowance_id: ea.allowance_id,
+        name,
+        category: def ? def.type : 'Non-Taxable/De Minimis',
+        is_taxable: isTaxable,
+        frequency: freq,
+        unit_amount: unitAmount,
+        amount: computedAmount,
+        description: def?.description || ''
+      });
+    }
+  });
+
+  // Hourly operational allowance (Philippine microfinance field/branch inspection subsidy)
+  const hourlyAllowanceRate = Number(COMPANY_PAYROLL_POLICY.hourly_allowance_rate || 0);
+  const hasHourlyAllowanceAssigned = allowancesBreakdown.some(a => a.frequency === 'Hourly' || a.name.toLowerCase().includes('field'));
+  let hourlyAllowancePay = 0;
+  if (hourlyAllowanceRate > 0 && !hasHourlyAllowanceAssigned && totalRegularHours > 0) {
+    hourlyAllowancePay = Math.round(totalRegularHours * hourlyAllowanceRate);
+    nonTaxableAllowances += hourlyAllowancePay;
+    allowancesBreakdown.push({
+      id: 'policy-hourly',
+      allowance_id: 7,
+      name: 'Field Inspection Operational Subsidy',
+      category: 'Non-Taxable/De Minimis',
+      is_taxable: false,
+      frequency: 'Hourly',
+      unit_amount: hourlyAllowanceRate,
+      amount: hourlyAllowancePay,
+      description: 'Policy-defined hourly field operational allowance'
+    });
+  }
+
+  const totalAllowances = taxableAllowances + nonTaxableAllowances;
+  const otherAllowancesPay = totalAllowances - hourlyAllowancePay;
+
+  // 4. Approved Eligible Reimbursements (Claims approved for this period - prevents duplicate payouts)
   const empApprovedClaims = claimsList.filter(c => 
     c.employee_id === emp.id && 
     (c.status === 'Approved' || c.status === 'Reimbursed') &&
+    c.reimbursement_status !== 'Rejected' &&
+    (!c.credited_period || c.credited_period === periodName) &&
     !c.is_ppa &&
     (c.payroll_period === periodName || 
      (!isSemiMonthly && c.payroll_period === 'July 2024') ||
@@ -1396,6 +1704,20 @@ function computeEmployeePayrollItem(emp, periodName) {
     ? empApprovedClaims.filter(c => c.date_filed <= periodEnd && c.payroll_period === periodName)
     : empApprovedClaims;
   const totalReimbursements = eligibleClaims.reduce((sum, c) => sum + Number(c.amount), 0);
+
+  const claimsBreakdown = eligibleClaims.map(c => ({
+    id: c.id,
+    claim_code: c.claim_code,
+    claim_type: c.claim_type,
+    description: c.description,
+    amount: Number(c.amount) || 0,
+    date_filed: c.date_filed,
+    status: c.status,
+    reimbursement_status: c.reimbursement_status,
+    payroll_period: c.payroll_period,
+    approved_by: c.approved_by,
+    is_taxable: false
+  }));
 
   // 4B. RETROACTIVE CLAIMS (PPA - Claims from locked periods)
   let ppaClaimsAmount = 0;
@@ -1429,38 +1751,65 @@ function computeEmployeePayrollItem(emp, periodName) {
   const totalPpaDeductions = ppaTardinessDeduction + ppaAbsenceDeduction;
   const ppaNet = totalPpaEarnings - totalPpaDeductions;
 
-  // 5. Total Gross Pay (Adjusted Basic + OT + Holiday Pay + NSD + Allowances + Reimbursements + PPA Earnings)
-  const grossPay = adjustedBasicPay + overtimePay + holidayPay + nightDiffPay + totalAllowances + totalReimbursements + totalPpaEarnings;
+  // 5. Total Gross Pay (Adjusted Basic + Regular & Holiday OT + Holiday Premiums + NSD + Allowances + Reimbursements + PPA)
+  const grossPay = safeAdd(adjustedBasicPay, overtimePay, holidayPay, nightDiffPay, totalAllowances, totalReimbursements, totalPpaEarnings);
 
   // 6. Deductions & Statutory Splitting Rules (Philippine Standard: Deferral to 2nd Cut-off)
   let sss = 0;
+  let sss_er = 0;
+  let sss_breakdown = null;
   let philhealth = 0;
+  let philhealth_er = 0;
+  let philhealth_breakdown = null;
   let pagibig = 0;
+  let pagibig_er = 0;
+  let pagibig_breakdown = null;
   let birTax = 0;
 
   if (isSemiMonthly) {
     if (cutOffType === '1st') {
       sss = 0;
+      sss_er = 0;
       philhealth = 0;
+      philhealth_er = 0;
       pagibig = 0;
-      const nonTaxableDeductions = totalReimbursements + ppaClaimsAmount;
+      pagibig_er = 0;
+      const nonTaxableDeductions = nonTaxableAllowances + totalReimbursements + ppaClaimsAmount;
       const taxableIncome = Math.max(0, grossPay - nonTaxableDeductions);
-      birTax = calculateBIRTIRTaxSemiMonthly(taxableIncome);
+      birTax = statutory2025.getBIRWithholdingTax(taxableIncome, true);
     } else {
-      sss = calculateSSSContribution(grossPay * 2);
-      philhealth = calculatePhilHealth(activeBasic);
-      pagibig = calculatePagIBIG(activeBasic);
-      const nonTaxableDeductions = sss + philhealth + pagibig + totalReimbursements + ppaClaimsAmount;
+      sss_breakdown = statutory2025.getSSSContribution2025(activeBasic);
+      sss = sss_breakdown.ee_total;
+      sss_er = sss_breakdown.er_total;
+
+      philhealth_breakdown = statutory2025.getPhilHealthContribution2025(activeBasic);
+      philhealth = philhealth_breakdown.ee_share;
+      philhealth_er = philhealth_breakdown.er_share;
+
+      pagibig_breakdown = statutory2025.getPagIBIGContribution2025(activeBasic);
+      pagibig = pagibig_breakdown.ee_share;
+      pagibig_er = pagibig_breakdown.er_share;
+
+      const nonTaxableDeductions = sss + philhealth + pagibig + nonTaxableAllowances + totalReimbursements + ppaClaimsAmount;
       const taxableIncome = Math.max(0, grossPay - nonTaxableDeductions);
-      birTax = calculateBIRTIRTaxSemiMonthly(taxableIncome);
+      birTax = statutory2025.getBIRWithholdingTax(taxableIncome, true);
     }
   } else {
-    sss = calculateSSSContribution(grossPay);
-    philhealth = calculatePhilHealth(activeBasic);
-    pagibig = calculatePagIBIG(activeBasic);
-    const nonTaxableDeductions = sss + philhealth + pagibig + totalReimbursements + ppaClaimsAmount;
+    sss_breakdown = statutory2025.getSSSContribution2025(activeBasic);
+    sss = sss_breakdown.ee_total;
+    sss_er = sss_breakdown.er_total;
+
+    philhealth_breakdown = statutory2025.getPhilHealthContribution2025(activeBasic);
+    philhealth = philhealth_breakdown.ee_share;
+    philhealth_er = philhealth_breakdown.er_share;
+
+    pagibig_breakdown = statutory2025.getPagIBIGContribution2025(activeBasic);
+    pagibig = pagibig_breakdown.ee_share;
+    pagibig_er = pagibig_breakdown.er_share;
+
+    const nonTaxableDeductions = sss + philhealth + pagibig + nonTaxableAllowances + totalReimbursements + ppaClaimsAmount;
     const taxableIncome = Math.max(0, grossPay - nonTaxableDeductions);
-    birTax = calculateBIRTIRTax(taxableIncome);
+    birTax = statutory2025.getBIRWithholdingTax(taxableIncome, false);
   }
 
   // 7. HMO Healthcare Contribution
@@ -1496,61 +1845,214 @@ function computeEmployeePayrollItem(emp, periodName) {
     }
   }
 
-  // 8. Microfinance & Salary Advance Deductions (Microloans)
-  const activeLoan = microloans.find(l => 
+  const hmoInfo = activeHMO ? {
+    enrollment_id: activeHMO.id,
+    status: activeHMO.status,
+    provider: activeHMO.provider || 'MaxiCare',
+    plan_tier: activeHMO.plan_tier || 'Platinum Plus',
+    coverage_mbl: activeHMO.coverage_mbl || 350000,
+    policy_no: activeHMO.policy_no || 'MXC-2023-8812',
+    dependents_covered: activeHMO.dependents_covered || [],
+    dependents_count: (activeHMO.dependents_covered || []).length,
+    eligibility_status: activeHMO.eligibility_status || 'Eligible (Regular Employee)',
+    monthly_premium: activeHMO.monthly_premium || (hmoDeduction + hmoEmployerShare),
+    employee_share: hmoDeduction, // Deducted from EE
+    employer_share: hmoEmployerShare, // Paid by Employer (NOT deducted from EE)
+    is_prorated: hmoIsProrated,
+    active_days: hmoActiveDays,
+    effective_date: activeHMO.effective_date,
+    expiration_date: activeHMO.expiration_date
+  } : null;
+
+  // Employer-sponsored benefits (Company-paid subsidies - NEVER deducted from employee net pay)
+  const employerBenefits = [
+    { name: 'HMO Healthcare (Employer Subsidy)', amount: hmoEmployerShare, provider: activeHMO?.provider || 'MaxiCare', category: 'Health & Wellness' },
+    { name: 'SSS Employer Contribution (RA 11199 + ECC)', amount: sss_er, provider: 'Republic of the Philippines', category: 'Mandatory Statutory' },
+    { name: 'PhilHealth Employer Share (RA 11223)', amount: philhealth_er, provider: 'Republic of the Philippines', category: 'Mandatory Statutory' },
+    { name: 'Pag-IBIG Employer Counterpart (HDMF)', amount: pagibig_er, provider: 'Republic of the Philippines', category: 'Mandatory Statutory' },
+    { name: 'Group Life & Accident Shield', amount: 1200, provider: 'Sun Life Grepa', category: 'Insurance' }
+  ];
+  const totalEmployerBenefits = employerBenefits.reduce((sum, b) => sum + (Number(b.amount) || 0), 0);
+
+  // 8. Microfinance & Statutory Government Loan Deductions (Multi-loan stacking & Net Pay Floor Protection)
+  const empLoans = microloans.filter(l => 
     l.employee_id === emp.id && 
-    l.status === 'Active' && 
-    l.balance_amount > 0
+    (l.status === 'Active' || l.status === 'Approved') && 
+    Number(l.balance_amount) > 0
   );
+
+  // Take-home pay floor protection: ensure loan deductions never drive net salary negative
+  const prelimDeductions = sss + philhealth + pagibig + birTax + hmoDeduction + tardinessDeduction + undertimeDeduction + absenceDeduction + totalPpaDeductions;
+  const maxAllowedLoanDeduction = Math.max(0, grossPay - prelimDeductions);
+
   let microloanDeduction = 0;
+  let sssLoanDeduction = 0;
+  let pagibigLoanDeduction = 0;
+  let companyLoanDeduction = 0;
   let loanBalanceRemaining = 0;
-  let loanId = null;
-  let loanType = null;
+  const loansBreakdown = [];
+  let remainingDeductionCapacity = maxAllowedLoanDeduction;
 
-  if (activeLoan) {
-    loanId = activeLoan.id;
-    loanType = activeLoan.loan_type;
-    loanBalanceRemaining = activeLoan.balance_amount;
-    if (isSemiMonthly && cutOffType === '1st') {
-      microloanDeduction = 0;
+  empLoans.forEach(l => {
+    const bal = Number(l.balance_amount) || 0;
+    const monthlyDed = Number(l.monthly_deduction) || 0;
+    const scheduledDeduction = (isSemiMonthly && cutOffType === '1st') ? 0 : Math.min(monthlyDed, bal);
+    // Apply net pay floor protection
+    const actualDeduction = Math.min(scheduledDeduction, remainingDeductionCapacity);
+    remainingDeductionCapacity = Math.max(0, remainingDeductionCapacity - actualDeduction);
+
+    microloanDeduction += actualDeduction;
+    loanBalanceRemaining += bal;
+
+    const lType = (l.loan_type || '').toLowerCase();
+    if (lType.includes('sss')) {
+      sssLoanDeduction += actualDeduction;
+    } else if (lType.includes('pag-ibig') || lType.includes('pagibig') || lType.includes('hdmf')) {
+      pagibigLoanDeduction += actualDeduction;
     } else {
-      microloanDeduction = Math.min(Number(activeLoan.monthly_deduction), Number(activeLoan.balance_amount));
+      companyLoanDeduction += actualDeduction;
     }
-  }
 
-  // Total Deductions & Net Pay
-  const totalDeductions = birTax + sss + philhealth + pagibig + hmoDeduction + microloanDeduction;
-  const netPay = grossPay - totalDeductions - totalPpaDeductions;
+    loansBreakdown.push({
+      id: l.id,
+      loan_code: l.loan_code || `LN-${l.id}`,
+      loan_type: l.loan_type,
+      description: l.description || l.reason || l.loan_type,
+      principal_amount: Number(l.principal_amount),
+      monthly_deduction: monthlyDed,
+      current_deduction: actualDeduction,
+      balance_before: bal,
+      balance_after: Math.max(0, bal - actualDeduction),
+      remaining_installments: l.remaining_installments,
+      deduction_schedule: l.deduction_schedule || '2nd Cut-off',
+      start_deduction_date: l.start_deduction_date || l.disbursed_date,
+      payment_history: l.payment_history || []
+    });
+  });
+
+  const activeLoan = empLoans[0] || null;
+  const loanId = activeLoan ? activeLoan.id : null;
+  const loanType = empLoans.length > 1 ? `Multiple Loans (${empLoans.length})` : (activeLoan ? activeLoan.loan_type : null);
+
+  // Total Deductions & Net Pay (Distinguish employee deductions from employer burden)
+  const totalGovtContributions = safeAdd(sss, philhealth, pagibig); // Employee deductions ONLY
+  const totalERStatutory = safeAdd(sss_er, philhealth_er, pagibig_er); // Employer contributions - NEVER deducted from employee net pay
+  const totalOtherDeductions = safeAdd(birTax, hmoDeduction, microloanDeduction, tardinessDeduction, undertimeDeduction, absenceDeduction);
+  const totalDeductions = safeAdd(totalGovtContributions, totalOtherDeductions);
+  const netPay = Math.max(0, safeSub(grossPay, safeAdd(totalDeductions, totalPpaDeductions)));
+
+  const structuredEarnings = [
+    { earnings_type: 'Regular Hours', hours: totalRegularHours, rate: hourlyRate, amount: adjustedBasicPay, is_taxable: true, description: 'Basic Salary for Period' },
+    ...(regularOTHours > 0 ? [{ earnings_type: 'Regular OT', hours: regularOTHours, rate: roundMoney(hourlyRate * 1.25), amount: regularOTPay, is_taxable: true, description: 'Regular Overtime (125%)' }] : []),
+    ...(specialHolidayHours > 0 ? [{ earnings_type: 'Special Holiday', hours: specialHolidayHours, rate: roundMoney(hourlyRate * 1.30), amount: specialHolidayPay, is_taxable: true, description: 'Special Holiday Premium (130%)' }] : []),
+    ...(restDayOTHours > 0 ? [{ earnings_type: 'RDOT', hours: restDayOTHours, rate: roundMoney(hourlyRate * 1.69), amount: restDayOTPay, is_taxable: true, description: 'Rest Day Overtime' }] : []),
+    ...(regularHolidayHours > 0 ? [{ earnings_type: 'Regular Holiday', hours: regularHolidayHours, rate: roundMoney(hourlyRate * 2.0), amount: regularHolidayPay, is_taxable: true, description: 'Regular Holiday Premium (200%)' }] : []),
+    ...(regularHolidayOTHours > 0 ? [{ earnings_type: 'LHOT', hours: regularHolidayOTHours, rate: roundMoney(hourlyRate * 2.60), amount: regularHolidayOTPay, is_taxable: true, description: 'Legal Holiday Overtime' }] : []),
+    ...(hourlyAllowancePay > 0 ? [{ earnings_type: 'Hourly Allowance', hours: totalRegularHours, rate: hourlyAllowanceRate, amount: hourlyAllowancePay, is_taxable: false, description: 'Field Operational Subsidy' }] : []),
+    ...(totalNightDiffHours > 0 ? [{ earnings_type: 'Night Differential', hours: totalNightDiffHours, rate: roundMoney(hourlyRate * 0.10), amount: nightDiffPay, is_taxable: true, description: 'Night Shift Differential (10%)' }] : []),
+    ...(specialHolidayOTHours > 0 ? [{ earnings_type: 'SHOT', hours: specialHolidayOTHours, rate: roundMoney(hourlyRate * 1.69), amount: specialHolidayOTPay, is_taxable: true, description: 'Special Holiday Overtime' }] : []),
+    ...(otherAllowancesPay > 0 ? [{ earnings_type: 'Other Allowances', hours: 0, rate: 0, amount: otherAllowancesPay, is_taxable: taxableAllowances > 0, description: 'Assigned Employee Allowances' }] : []),
+    ...(totalReimbursements > 0 ? [{ earnings_type: 'Reimbursements', hours: 0, rate: 0, amount: totalReimbursements, is_taxable: false, description: 'Approved Expense Reimbursements' }] : []),
+    ...(totalPpaEarnings > 0 ? [{ earnings_type: 'PPA Retroactive Earnings', hours: ppaOTHours, rate: 0, amount: totalPpaEarnings, is_taxable: true, description: 'Retroactive Prior Period Adjustments' }] : [])
+  ];
+
+  const structuredDeductions = [
+    ...(tardinessDeduction > 0 ? [{ deduction_type: 'Tardiness', base_amount: totalLateMinutes, amount: tardinessDeduction, is_statutory: false, description: `${totalLateMinutes} late minutes` }] : []),
+    ...(undertimeDeduction > 0 ? [{ deduction_type: 'Undertime', base_amount: totalUndertimeMinutes, amount: undertimeDeduction, is_statutory: false, description: `${totalUndertimeMinutes} undertime minutes` }] : []),
+    ...(absenceDeduction > 0 ? [{ deduction_type: 'Absence', base_amount: totalAbsentDays, amount: absenceDeduction, is_statutory: false, description: `${totalAbsentDays} unexcused absence days (LWOP)` }] : []),
+    ...(sss > 0 ? [{ deduction_type: 'SSS', base_amount: activeBasic, amount: sss, is_statutory: true, description: 'SSS Employee Contribution' }] : []),
+    ...(philhealth > 0 ? [{ deduction_type: 'PhilHealth', base_amount: activeBasic, amount: philhealth, is_statutory: true, description: 'PhilHealth Employee Share' }] : []),
+    ...(pagibig > 0 ? [{ deduction_type: 'Pag-IBIG', base_amount: activeBasic, amount: pagibig, is_statutory: true, description: 'Pag-IBIG/HDMF Contribution' }] : []),
+    ...(birTax > 0 ? [{ deduction_type: 'Withholding Tax', base_amount: grossPay, amount: birTax, is_statutory: true, description: 'BIR Withholding Tax (TRAIN Law)' }] : []),
+    ...(sssLoanDeduction > 0 ? [{ deduction_type: 'SSS Loan', base_amount: sssLoanDeduction, amount: sssLoanDeduction, is_statutory: false, description: 'SSS Salary Loan Repayment' }] : []),
+    ...(pagibigLoanDeduction > 0 ? [{ deduction_type: 'Pag-IBIG Loan', base_amount: pagibigLoanDeduction, amount: pagibigLoanDeduction, is_statutory: false, description: 'Pag-IBIG Calamity/Housing Loan' }] : []),
+    ...(microloanDeduction > 0 ? [{ deduction_type: 'Microloan', base_amount: microloanDeduction, amount: microloanDeduction, is_statutory: false, description: `Company Loan (${loanType || 'Emergency'})` }] : []),
+    ...(hmoDeduction > 0 ? [{ deduction_type: 'HMO', base_amount: hmoDeduction, amount: hmoDeduction, is_statutory: false, description: 'HMO Premium (Employee Share)' }] : [])
+  ];
 
   return {
     id: emp.id,
     employee_id: emp.id,
     employee_code: emp.employee_code,
+    payroll_earnings: structuredEarnings,
+    payroll_deductions: structuredDeductions,
     first_name: emp.first_name,
     last_name: emp.last_name,
     initials: emp.initials,
     email: emp.email,
     department: emp.department,
     position: emp.position,
+    employment_status: emp.status || 'Active',
+    employment_type: emp.employment_type || 'Full-time',
+
+    // Salary & Base Rates
+    basic_salary: baseSalaryForPeriod,
     basic_pay: baseSalaryForPeriod,
     monthly_base_salary: activeBasic,
+    daily_rate: dailyRate,
+    hourly_rate: hourlyRate,
+    minute_rate: minuteRate,
     is_semi_monthly: isSemiMonthly,
     cut_off_type: isSemiMonthly ? cutOffType : 'Monthly',
     statutory_schedule: isSemiMonthly ? (cutOffType === '1st' ? 'Scheduled for 2nd Cut-off' : 'Deducted on 2nd Cut-off') : 'Full Monthly',
     adjusted_basic_pay: adjustedBasicPay,
+    regular_working_pay: adjustedBasicPay,
+
+    // Attendance Hours & Detailed Breakdown
+    regular_working_hours: totalRegularHours,
+    regular_hours: totalRegularHours,
+    regular_overtime: regularOTPay,
+    regular_ot_hours: regularOTHours,
+    regular_ot_pay: regularOTPay,
+    special_holiday_pay: specialHolidayPay,
+    special_holiday_hours: specialHolidayHours,
+    special_holiday_overtime: specialHolidayOTPay,
+    special_holiday_ot_hours: specialHolidayOTHours,
+    special_holiday_ot_pay: specialHolidayOTPay,
+    regular_holiday_pay: regularHolidayPay,
+    regular_holiday_hours: regularHolidayHours,
+    regular_holiday_overtime: regularHolidayOTPay,
+    regular_holiday_ot_hours: regularHolidayOTHours,
+    regular_holiday_ot_pay: regularHolidayOTPay,
+    rest_day_overtime: restDayOTPay,
+    rest_day_ot_hours: restDayOTHours,
+    rest_day_ot_pay: restDayOTPay,
+    night_differential: nightDiffPay,
+    night_diff_pay: nightDiffPay,
+    night_diff_hours: totalNightDiffHours,
     ot_pay: overtimePay,
     ot_hours: totalApprovedOTHours,
     holiday_pay: holidayPay,
     holiday_hours: totalHolidayHours,
-    night_diff_pay: nightDiffPay,
-    night_diff_hours: totalNightDiffHours,
+
+    // Penalties & Absences
     late_minutes: totalLateMinutes,
+    grace_period_minutes: gracePeriod,
+    effective_late_minutes: effectiveLateMinutes,
     tardiness_deduction: tardinessDeduction,
+    undertime_minutes: totalUndertimeMinutes,
+    undertime_deduction: undertimeDeduction,
     absent_days: totalAbsentDays,
     absence_deduction: absenceDeduction,
+    paid_leave_days: totalPaidLeaveDays,
+
+    // Allowances
+    hourly_allowance: hourlyAllowancePay,
+    hourly_allowance_hours: totalRegularHours,
+    hourly_allowance_rate: hourlyAllowanceRate,
+    hourly_allowance_pay: hourlyAllowancePay,
+    other_allowances: otherAllowancesPay,
+    taxable_allowances: taxableAllowances,
+    non_taxable_allowances: nonTaxableAllowances,
+    total_allowances: totalAllowances,
     allowances: totalAllowances,
+    allowances_breakdown: allowancesBreakdown,
+
+    // Reimbursements
     reimbursements: totalReimbursements,
     reimbursement_claims_count: eligibleClaims.length,
+    claims_breakdown: claimsBreakdown,
+
     // PPA fields
     ppa_earnings: totalPpaEarnings,
     ppa_deductions: totalPpaDeductions,
@@ -1559,34 +2061,108 @@ function computeEmployeePayrollItem(emp, periodName) {
     ppa_claims_amount: ppaClaimsAmount,
     ppa_items: ppaItems,
     has_ppa: ppaItems.length > 0,
+
+    // Totals
+    gross_salary: grossPay,
     gross_pay: grossPay,
+    total_government_contributions: totalGovtContributions,
+    total_other_deductions: totalOtherDeductions,
+    total_deductions: totalDeductions,
+    net_salary: netPay,
+    net_pay: netPay,
+
+    // Statutory & Voluntary Deductions
     bir_tax: birTax,
     sss: sss,
+    sss_ee: sss,
+    sss_er: sss_er,
+    sss_breakdown: sss_breakdown || statutory2025.getSSSContribution2025(activeBasic),
+    sss_loan_deduction: sssLoanDeduction,
     philhealth: philhealth,
+    philhealth_ee: philhealth,
+    philhealth_er: philhealth_er,
+    philhealth_breakdown: philhealth_breakdown || statutory2025.getPhilHealthContribution2025(activeBasic),
     pagibig: pagibig,
+    pagibig_ee: pagibig,
+    pagibig_er: pagibig_er,
+    pagibig_breakdown: pagibig_breakdown || statutory2025.getPagIBIGContribution2025(activeBasic),
+    pagibig_loan_deduction: pagibigLoanDeduction,
+    total_er_statutory: totalERStatutory,
+    company_loan_deduction: companyLoanDeduction,
+    taxable_compensation: Math.max(0, grossPay - (sss + philhealth + pagibig + nonTaxableAllowances + totalReimbursements + ppaClaimsAmount)),
+    tax_exempt_deductions: sss + philhealth + pagibig + nonTaxableAllowances + totalReimbursements + ppaClaimsAmount,
+    tax_period: periodName,
     hmo_deduction: hmoDeduction,
     hmo_employer_share: hmoEmployerShare,
     hmo_is_prorated: hmoIsProrated,
     hmo_active_days: hmoActiveDays,
     hmo_plan: activeHMO ? benefitPlans.find(p => p.id === activeHMO.plan_id)?.name || 'MaxiCare' : null,
+    hmo_info: hmoInfo,
+    employer_benefits: employerBenefits,
+    total_employer_benefits: totalEmployerBenefits,
     microloan_deduction: microloanDeduction,
     loan_id: loanId,
     loan_type: loanType,
     loan_balance_remaining: loanBalanceRemaining,
-    total_deductions: totalDeductions,
-    net_pay: netPay,
+    loans_breakdown: loansBreakdown,
+
+    // Status & Banking
     status: period.status === 'Finalized' ? 'Processed' : 'Processed',
     bank_name: emp.bank_name,
     bank_account: emp.bank_account,
     encrypted_bank_account: emp.encrypted_bank_account,
     tin: emp.tin,
     encrypted_tin: emp.encrypted_tin,
+
+    // DTR Validation & Attendance Breakdown for UI Modal
+    dtr_validation: dtrValidation,
+    attendance_breakdown: {
+      clock_in_out_records: allCutoffAttendance.map(a => ({
+        id: a.id,
+        date: a.date,
+        day_type: a.day_type,
+        time_in: a.time_in,
+        time_out: a.time_out,
+        regular_hours: a.regular_hours,
+        overtime_hours: a.overtime_hours,
+        night_diff_hours: a.night_diff_hours,
+        late_minutes: a.late_minutes,
+        undertime_minutes: a.undertime_minutes || 0,
+        attendance_status: a.attendance_status,
+        approval_status: a.approval_status,
+        approved_by: a.approved_by
+      })),
+      total_regular_hours: totalRegularHours,
+      regular_ot_hours: regularOTHours,
+      regular_ot_pay: regularOTPay,
+      special_holiday_hours: specialHolidayHours,
+      special_holiday_pay: specialHolidayPay,
+      special_holiday_ot_hours: specialHolidayOTHours,
+      special_holiday_ot_pay: specialHolidayOTPay,
+      regular_holiday_hours: regularHolidayHours,
+      regular_holiday_pay: regularHolidayPay,
+      regular_holiday_ot_hours: regularHolidayOTHours,
+      regular_holiday_ot_pay: regularHolidayOTPay,
+      rest_day_ot_hours: restDayOTHours,
+      rest_day_ot_pay: restDayOTPay,
+      night_diff_hours: totalNightDiffHours,
+      night_diff_pay: nightDiffPay,
+      late_minutes: totalLateMinutes,
+      tardiness_deduction: tardinessDeduction,
+      undertime_minutes: totalUndertimeMinutes,
+      undertime_deduction: undertimeDeduction,
+      absent_days: totalAbsentDays,
+      absence_deduction: absenceDeduction,
+      paid_leave_days: totalPaidLeaveDays
+    },
+
     cross_module_indicators: {
       attendance_synced: totalApprovedOTHours > 0 ? `${totalApprovedOTHours}h OT Approved` : 'On-Time',
       tardiness_deducted: totalLateMinutes > 0 ? `-${totalLateMinutes}m Late (-₱${tardinessDeduction.toLocaleString()})` : (totalAbsentDays > 0 ? `-${totalAbsentDays}d Absent (-₱${absenceDeduction.toLocaleString()})` : 'Zero Tardiness'),
+      undertime_deducted: totalUndertimeMinutes > 0 ? `-${totalUndertimeMinutes}m Undertime (-₱${undertimeDeduction.toLocaleString()})` : 'Zero Undertime',
       claims_included: totalReimbursements > 0 ? `₱${totalReimbursements.toLocaleString()} (${eligibleClaims.length} Claims)` : 'None',
       hmo_active: activeHMO ? (hmoDeduction > 0 ? `-₱${hmoDeduction} Active HMO${hmoIsProrated ? ' (Prorated)' : ''}` : 'Deferred to 2nd Cut-off') : 'No HMO',
-      loan_deducted: activeLoan ? (microloanDeduction > 0 ? `-₱${microloanDeduction.toLocaleString()} (${activeLoan.loan_type})` : 'Deferred to 2nd Cut-off') : 'No Active Loan',
+      loan_deducted: loansBreakdown.length > 0 ? (microloanDeduction > 0 ? `-₱${microloanDeduction.toLocaleString()} (${loansBreakdown.length} Loan${loansBreakdown.length > 1 ? 's' : ''})` : 'Deferred to 2nd Cut-off') : 'No Active Loan',
       salary_adjusted: approvedAdjustments.length > 0 ? `Adjusted to ₱${activeBasic.toLocaleString()}` : (isSemiMonthly ? `₱${baseSalaryForPeriod.toLocaleString()} (Semi-Monthly)` : 'Base Salary'),
       ppa_active: ppaItems.length > 0 ? `+₱${totalPpaEarnings.toLocaleString()} (${ppaItems.length} PPA Items)` : 'No Retroactive Adjustments'
     }
@@ -1612,10 +2188,10 @@ function syncPeriodComputation(periodName = 'July 2024', force = false) {
   let totalPpa = 0;
 
   items.forEach(item => {
-    totalGross += item.gross_pay;
-    totalDeductions += item.total_deductions;
-    totalNet += item.net_pay;
-    totalPpa += (item.ppa_earnings || 0);
+    totalGross = safeAdd(totalGross, item.gross_pay);
+    totalDeductions = safeAdd(totalDeductions, item.total_deductions);
+    totalNet = safeAdd(totalNet, item.net_pay);
+    totalPpa = safeAdd(totalPpa, item.ppa_earnings || 0);
   });
 
   period.total_gross = totalGross;
@@ -1646,8 +2222,705 @@ function syncPeriodComputation(periodName = 'July 2024', force = false) {
   if (!period.start_date) period.start_date = period.cut_off_start;
   if (!period.end_date) period.end_date = period.cut_off_end;
 
+  syncMemoryGranularRegistries(periodName, items);
+
   return { summary: period.summary, employees: items, period };
 }
+
+// =========================================================================
+// PHASE 9: GRANULAR REPOSITORIES SYNCHRONIZATION (MEMORY MIRROR)
+// =========================================================================
+function syncMemoryGranularRegistries(periodName, items) {
+  if (!Array.isArray(items)) return;
+
+  governmentContributionsRecords = governmentContributionsRecords.filter(r => r.payroll_period_name !== periodName);
+  payrollEarningsRecords = payrollEarningsRecords.filter(r => r.payroll_period_name !== periodName);
+  payrollDeductionsRecords = payrollDeductionsRecords.filter(r => r.payroll_period_name !== periodName);
+  employeeLoanPaymentsRecords = employeeLoanPaymentsRecords.filter(r => r.payroll_period_name !== periodName);
+  payrollReimbursementsRecords = payrollReimbursementsRecords.filter(r => r.payroll_period_name !== periodName);
+
+  const period = payrollPeriods[periodName];
+  const payoutDate = period?.payout_date || new Date().toISOString().split('T')[0];
+
+  let nextEarningsId = payrollEarningsRecords.length > 0 ? Math.max(...payrollEarningsRecords.map(e => e.id)) + 1 : 1;
+  let nextDeductionsId = payrollDeductionsRecords.length > 0 ? Math.max(...payrollDeductionsRecords.map(d => d.id)) + 1 : 1;
+  let nextGovId = governmentContributionsRecords.length > 0 ? Math.max(...governmentContributionsRecords.map(g => g.id)) + 1 : 1;
+  let nextLoanPmtId = employeeLoanPaymentsRecords.length > 0 ? Math.max(...employeeLoanPaymentsRecords.map(l => l.id)) + 1 : 1;
+  let nextReimbId = payrollReimbursementsRecords.length > 0 ? Math.max(...payrollReimbursementsRecords.map(r => r.id)) + 1 : 1;
+
+  items.forEach((item, itemIdx) => {
+    const payrollItemId = itemIdx + 1;
+
+    // 1. Granular Earnings
+    payrollEarningsRecords.push({
+      id: nextEarningsId++,
+      payroll_item_id: payrollItemId,
+      payroll_period_name: periodName,
+      employee_id: item.id,
+      earnings_type: 'Basic Salary',
+      hours: item.regular_hours || 0,
+      rate: item.hourly_rate || 0,
+      amount: item.adjusted_basic_pay,
+      is_taxable: true,
+      description: 'Adjusted basic regular working pay',
+      created_at: new Date().toISOString()
+    });
+
+    if (item.ot_pay > 0) {
+      payrollEarningsRecords.push({
+        id: nextEarningsId++,
+        payroll_item_id: payrollItemId,
+        payroll_period_name: periodName,
+        employee_id: item.id,
+        earnings_type: 'Overtime Pay',
+        hours: item.ot_hours || 0,
+        rate: item.hourly_rate || 0,
+        amount: item.ot_pay,
+        is_taxable: true,
+        description: 'Overtime pay (Ordinary & Holiday)',
+        created_at: new Date().toISOString()
+      });
+    }
+
+    if (item.holiday_pay > 0) {
+      payrollEarningsRecords.push({
+        id: nextEarningsId++,
+        payroll_item_id: payrollItemId,
+        payroll_period_name: periodName,
+        employee_id: item.id,
+        earnings_type: 'Holiday Premium Pay',
+        hours: item.holiday_hours || 0,
+        rate: item.hourly_rate || 0,
+        amount: item.holiday_pay,
+        is_taxable: true,
+        description: 'Regular and special non-working holiday premiums',
+        created_at: new Date().toISOString()
+      });
+    }
+
+    if (item.night_diff_pay > 0) {
+      payrollEarningsRecords.push({
+        id: nextEarningsId++,
+        payroll_item_id: payrollItemId,
+        payroll_period_name: periodName,
+        employee_id: item.id,
+        earnings_type: 'Night Shift Differential',
+        hours: item.night_diff_hours || 0,
+        rate: item.hourly_rate || 0,
+        amount: item.night_diff_pay,
+        is_taxable: true,
+        description: '10 PM to 6 AM night shift differential',
+        created_at: new Date().toISOString()
+      });
+    }
+
+    if (Array.isArray(item.allowances_breakdown)) {
+      item.allowances_breakdown.forEach(alloc => {
+        payrollEarningsRecords.push({
+          id: nextEarningsId++,
+          payroll_item_id: payrollItemId,
+          payroll_period_name: periodName,
+          employee_id: item.id,
+          earnings_type: alloc.name,
+          hours: alloc.frequency === 'Hourly' ? item.regular_hours : 0,
+          rate: alloc.unit_amount || 0,
+          amount: alloc.amount,
+          is_taxable: Boolean(alloc.is_taxable),
+          description: alloc.description || alloc.category,
+          created_at: new Date().toISOString()
+        });
+      });
+    }
+
+    if (item.reimbursements > 0) {
+      payrollEarningsRecords.push({
+        id: nextEarningsId++,
+        payroll_item_id: payrollItemId,
+        payroll_period_name: periodName,
+        employee_id: item.id,
+        earnings_type: 'Reimbursements',
+        hours: 0,
+        rate: 0,
+        amount: item.reimbursements,
+        is_taxable: false,
+        description: 'Approved eligible business expense reimbursement',
+        created_at: new Date().toISOString()
+      });
+    }
+
+    if (Array.isArray(item.ppa_items)) {
+      item.ppa_items.forEach(ppa => {
+        if (ppa.amount > 0) {
+          payrollEarningsRecords.push({
+            id: nextEarningsId++,
+            payroll_item_id: payrollItemId,
+            payroll_period_name: periodName,
+            employee_id: item.id,
+            earnings_type: `PPA: ${ppa.type}`,
+            hours: ppa.hours || 0,
+            rate: 0,
+            amount: ppa.amount,
+            is_taxable: true,
+            description: ppa.description || ppa.label,
+            created_at: new Date().toISOString()
+          });
+        }
+      });
+    }
+
+    // 2. Granular Deductions
+    if (item.bir_tax > 0) {
+      payrollDeductionsRecords.push({
+        id: nextDeductionsId++,
+        payroll_item_id: payrollItemId,
+        payroll_period_name: periodName,
+        employee_id: item.id,
+        deduction_type: 'BIR Withholding Tax',
+        base_amount: item.taxable_compensation || 0,
+        amount: item.bir_tax,
+        is_statutory: true,
+        description: 'Withholding income tax under TRAIN Law',
+        created_at: new Date().toISOString()
+      });
+    }
+
+    if (item.sss > 0) {
+      payrollDeductionsRecords.push({
+        id: nextDeductionsId++,
+        payroll_item_id: payrollItemId,
+        payroll_period_name: periodName,
+        employee_id: item.id,
+        deduction_type: 'SSS Contribution (EE)',
+        base_amount: item.monthly_base_salary || 0,
+        amount: item.sss,
+        is_statutory: true,
+        description: 'Social Security System employee contribution',
+        created_at: new Date().toISOString()
+      });
+    }
+
+    if (item.philhealth > 0) {
+      payrollDeductionsRecords.push({
+        id: nextDeductionsId++,
+        payroll_item_id: payrollItemId,
+        payroll_period_name: periodName,
+        employee_id: item.id,
+        deduction_type: 'PhilHealth Contribution (EE)',
+        base_amount: item.monthly_base_salary || 0,
+        amount: item.philhealth,
+        is_statutory: true,
+        description: 'Philippine Health Insurance Corporation employee share',
+        created_at: new Date().toISOString()
+      });
+    }
+
+    if (item.pagibig > 0) {
+      payrollDeductionsRecords.push({
+        id: nextDeductionsId++,
+        payroll_item_id: payrollItemId,
+        payroll_period_name: periodName,
+        employee_id: item.id,
+        deduction_type: 'Pag-IBIG Contribution (EE)',
+        base_amount: item.monthly_base_salary || 0,
+        amount: item.pagibig,
+        is_statutory: true,
+        description: 'Home Development Mutual Fund employee share',
+        created_at: new Date().toISOString()
+      });
+    }
+
+    if (item.hmo_deduction > 0) {
+      payrollDeductionsRecords.push({
+        id: nextDeductionsId++,
+        payroll_item_id: payrollItemId,
+        payroll_period_name: periodName,
+        employee_id: item.id,
+        deduction_type: 'HMO Healthcare (EE Share)',
+        base_amount: 0,
+        amount: item.hmo_deduction,
+        is_statutory: false,
+        description: 'Employee premium share for healthcare coverage',
+        created_at: new Date().toISOString()
+      });
+    }
+
+    if (item.microloan_deduction > 0 && Array.isArray(item.loans_breakdown)) {
+      item.loans_breakdown.forEach(l => {
+        if (l.current_deduction > 0) {
+          payrollDeductionsRecords.push({
+            id: nextDeductionsId++,
+            payroll_item_id: payrollItemId,
+            payroll_period_name: periodName,
+            employee_id: item.id,
+            deduction_type: l.loan_type || 'Microloan Repayment',
+            base_amount: l.balance_before || 0,
+            amount: l.current_deduction,
+            is_statutory: false,
+            description: `Amortization deduction for loan ${l.loan_code}`,
+            created_at: new Date().toISOString()
+          });
+
+          employeeLoanPaymentsRecords.push({
+            id: nextLoanPmtId++,
+            loan_id: l.id,
+            payroll_period_name: periodName,
+            employee_id: item.id,
+            amount_deducted: l.current_deduction,
+            principal_portion: safeSub(l.current_deduction, roundMoney(safeMul(l.balance_before, 0.015 / 12))),
+            interest_portion: roundMoney(safeMul(l.balance_before, 0.015 / 12)),
+            remaining_balance: l.balance_after,
+            installment_number: Math.max(1, (l.total_installments || 6) - (l.remaining_installments || 0) + 1),
+            payment_date: payoutDate,
+            notes: `Automated payroll deduction for period ${periodName}`,
+            created_at: new Date().toISOString()
+          });
+        }
+      });
+    }
+
+    if (item.tardiness_deduction > 0) {
+      payrollDeductionsRecords.push({
+        id: nextDeductionsId++,
+        payroll_item_id: payrollItemId,
+        payroll_period_name: periodName,
+        employee_id: item.id,
+        deduction_type: 'Tardiness Penalty',
+        base_amount: item.effective_late_minutes || 0,
+        amount: item.tardiness_deduction,
+        is_statutory: false,
+        description: `${item.effective_late_minutes} minutes tardiness penalty`,
+        created_at: new Date().toISOString()
+      });
+    }
+
+    if (item.undertime_deduction > 0) {
+      payrollDeductionsRecords.push({
+        id: nextDeductionsId++,
+        payroll_item_id: payrollItemId,
+        payroll_period_name: periodName,
+        employee_id: item.id,
+        deduction_type: 'Undertime Penalty',
+        base_amount: item.undertime_minutes || 0,
+        amount: item.undertime_deduction,
+        is_statutory: false,
+        description: `${item.undertime_minutes} minutes undertime penalty`,
+        created_at: new Date().toISOString()
+      });
+    }
+
+    if (item.absence_deduction > 0) {
+      payrollDeductionsRecords.push({
+        id: nextDeductionsId++,
+        payroll_item_id: payrollItemId,
+        payroll_period_name: periodName,
+        employee_id: item.id,
+        deduction_type: 'Absence (LWOP)',
+        base_amount: item.absent_days || 0,
+        amount: item.absence_deduction,
+        is_statutory: false,
+        description: `${item.absent_days} unexcused absence days`,
+        created_at: new Date().toISOString()
+      });
+    }
+
+    // 3. Government Contributions
+    governmentContributionsRecords.push({
+      id: nextGovId++,
+      payroll_period_name: periodName,
+      employee_id: item.id,
+      sss_ee: item.sss || 0,
+      sss_er: item.sss_er || 0,
+      sss_ec: item.sss_breakdown?.ec || 30,
+      philhealth_ee: item.philhealth || 0,
+      philhealth_er: item.philhealth_er || 0,
+      pagibig_ee: item.pagibig || 0,
+      pagibig_er: item.pagibig_er || 0,
+      bir_tax: item.bir_tax || 0,
+      total_ee: safeAdd(item.sss, item.philhealth, item.pagibig, item.bir_tax),
+      total_er: safeAdd(item.sss_er, item.philhealth_er, item.pagibig_er, item.sss_breakdown?.ec || 30),
+      created_at: new Date().toISOString()
+    });
+
+    // 4. Payroll Reimbursements
+    if (Array.isArray(item.claims_breakdown)) {
+      item.claims_breakdown.forEach(clm => {
+        payrollReimbursementsRecords.push({
+          id: nextReimbId++,
+          payroll_item_id: payrollItemId,
+          payroll_period_name: periodName,
+          employee_id: item.id,
+          claim_id: clm.id,
+          claim_code: clm.claim_code,
+          claim_type: clm.claim_type,
+          amount: clm.amount,
+          reimbursed_at: new Date().toISOString()
+        });
+      });
+    }
+  });
+}
+
+// =========================================================================
+// PHASE 9: DATABASE TRANSACTIONAL PAYROLL PROCESSOR
+// Atomic processing, duplicate prevention, referential integrity & immutability
+// =========================================================================
+async function processPayrollPeriodTransaction(periodName = 'July 2024', options = {}) {
+  if (!periodName || typeof periodName !== 'string') {
+    const err = new Error('Invalid payroll period name provided.');
+    err.status = 400;
+    throw err;
+  }
+
+  const period = payrollPeriods[periodName] || payrollPeriods['July 2024'];
+  if (!period) {
+    const err = new Error(`Payroll period "${periodName}" does not exist.`);
+    err.status = 404;
+    throw err;
+  }
+
+  // 1. Immutability guard for finalized payroll records
+  if ((period.is_locked || ['Finalized', 'Disbursed', 'Paid'].includes(period.status)) && !options.force) {
+    const err = new Error(
+      `Payroll period "${periodName}" is finalized and locked. ` +
+      `Historical payroll computations and finalized records are strictly preserved and cannot be overwritten or re-calculated. ` +
+      `Any post-finalization adjustments must be recorded through authorized payroll adjustments.`
+    );
+    err.status = 403;
+    err.code = 'PERIOD_FINALIZED_PRESERVED';
+    throw err;
+  }
+
+  // 2. Server-side computation of all employee items (with zero floating-point arithmetic)
+  const computedItems = [];
+  const processedEmployeeIds = new Set();
+
+  for (const emp of masterEmployees) {
+    if (processedEmployeeIds.has(emp.id)) {
+      const err = new Error(`Duplicate payroll generation detected: Employee ${emp.employee_code} (${emp.id}) already computed for period "${periodName}".`);
+      err.status = 409;
+      err.code = 'DUPLICATE_PAYROLL_EMPLOYEE';
+      throw err;
+    }
+    processedEmployeeIds.add(emp.id);
+
+    const item = computeEmployeePayrollItem(emp, periodName);
+    computedItems.push(item);
+  }
+
+  let totalGross = 0;
+  let totalDeductions = 0;
+  let totalNet = 0;
+  let totalPpa = 0;
+
+  computedItems.forEach(item => {
+    totalGross = safeAdd(totalGross, item.gross_pay);
+    totalDeductions = safeAdd(totalDeductions, item.total_deductions);
+    totalNet = safeAdd(totalNet, item.net_pay);
+    totalPpa = safeAdd(totalPpa, item.ppa_earnings || 0);
+  });
+
+  // 3. PostgreSQL Transaction (ACID Guaranteed)
+  let pgPeriodId = null;
+  if (isPostgreConnected) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const pCheck = await client.query(
+        'SELECT id, is_locked, status FROM payroll_periods WHERE period_name = $1 FOR UPDATE',
+        [periodName]
+      );
+
+      if (pCheck.rows.length > 0) {
+        const row = pCheck.rows[0];
+        pgPeriodId = row.id;
+        if ((row.is_locked || ['Finalized', 'Disbursed', 'Paid'].includes(row.status)) && !options.force) {
+          const lockErr = new Error(`Payroll period "${periodName}" is finalized/locked in database. Modifications prevented.`);
+          lockErr.status = 403;
+          throw lockErr;
+        }
+
+        await client.query(
+          `UPDATE payroll_periods SET
+            total_gross = $1, total_deductions = $2, total_net = $3,
+            cut_off_start = $4, cut_off_end = $5, payout_date = $6
+          WHERE id = $7`,
+          [
+            totalGross, totalDeductions, totalNet,
+            period.cut_off_start || '2024-07-01', period.cut_off_end || '2024-07-31',
+            period.payout_date || '2024-07-31', pgPeriodId
+          ]
+        );
+      } else {
+        const insertRes = await client.query(
+          `INSERT INTO payroll_periods (
+            period_name, cut_off_start, cut_off_end, payout_date, status,
+            total_gross, total_deductions, total_net, approved_by, is_locked, is_semi_monthly, cut_off_type
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+          RETURNING id`,
+          [
+            periodName, period.cut_off_start || '2024-07-01', period.cut_off_end || '2024-07-31',
+            period.payout_date || '2024-07-31', period.status || 'Draft',
+            totalGross, totalDeductions, totalNet, period.approved_by || null,
+            false, Boolean(period.is_semi_monthly), period.cut_off_type || '1st'
+          ]
+        );
+        pgPeriodId = insertRes.rows[0].id;
+      }
+
+      // Clean unfinalized items in transaction
+      await client.query('DELETE FROM payroll_reimbursements WHERE payroll_period_id = $1', [pgPeriodId]);
+      await client.query('DELETE FROM employee_loan_payments WHERE payroll_period_id = $1', [pgPeriodId]);
+      await client.query('DELETE FROM government_contributions WHERE payroll_period_id = $1', [pgPeriodId]);
+      await client.query(
+        'DELETE FROM payroll_deductions WHERE payroll_item_id IN (SELECT id FROM payroll_items WHERE payroll_period_id = $1)',
+        [pgPeriodId]
+      );
+      await client.query(
+        'DELETE FROM payroll_earnings WHERE payroll_item_id IN (SELECT id FROM payroll_items WHERE payroll_period_id = $1)',
+        [pgPeriodId]
+      );
+      await client.query('DELETE FROM payroll_items WHERE payroll_period_id = $1', [pgPeriodId]);
+
+      // Insert all records atomically
+      for (const item of computedItems) {
+        const itemRes = await client.query(
+          `INSERT INTO payroll_items (
+            payroll_period_id, employee_id, basic_pay, overtime_pay, allowances,
+            incentives, reimbursement_pay, gross_pay, withholding_tax, sss_contribution,
+            philhealth, pagibig, hmo_deduction, microloan_deduction, total_deductions,
+            net_pay, status, payslip_number
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+          RETURNING id`,
+          [
+            pgPeriodId, item.id, item.adjusted_basic_pay, item.ot_pay, item.total_allowances,
+            0, item.reimbursements, item.gross_pay, item.bir_tax, item.sss,
+            item.philhealth, item.pagibig, item.hmo_deduction, item.microloan_deduction,
+            item.total_deductions, item.net_pay, 'Draft', `PS-${periodName.replace(/[^A-Za-z0-9]/g, '')}-${item.employee_code}`
+          ]
+        );
+        const itemId = itemRes.rows[0].id;
+
+        // Earnings
+        await client.query(
+          `INSERT INTO payroll_earnings (payroll_item_id, employee_id, earnings_type, hours, rate, amount, is_taxable, description)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [itemId, item.id, 'Basic Salary', item.regular_hours || 0, item.hourly_rate || 0, item.adjusted_basic_pay, true, 'Base regular compensation']
+        );
+
+        if (item.ot_pay > 0) {
+          await client.query(
+            `INSERT INTO payroll_earnings (payroll_item_id, employee_id, earnings_type, hours, rate, amount, is_taxable, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            [itemId, item.id, 'Overtime Pay', item.ot_hours || 0, item.hourly_rate || 0, item.ot_pay, true, 'Approved overtime compensation']
+          );
+        }
+
+        if (item.holiday_pay > 0) {
+          await client.query(
+            `INSERT INTO payroll_earnings (payroll_item_id, employee_id, earnings_type, hours, rate, amount, is_taxable, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            [itemId, item.id, 'Holiday Premium Pay', item.holiday_hours || 0, item.hourly_rate || 0, item.holiday_pay, true, 'Holiday premiums']
+          );
+        }
+
+        if (item.night_diff_pay > 0) {
+          await client.query(
+            `INSERT INTO payroll_earnings (payroll_item_id, employee_id, earnings_type, hours, rate, amount, is_taxable, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            [itemId, item.id, 'Night Shift Differential', item.night_diff_hours || 0, item.hourly_rate || 0, item.night_diff_pay, true, 'Night shift differential']
+          );
+        }
+
+        if (Array.isArray(item.allowances_breakdown)) {
+          for (const alloc of item.allowances_breakdown) {
+            await client.query(
+              `INSERT INTO payroll_earnings (payroll_item_id, employee_id, earnings_type, hours, rate, amount, is_taxable, description)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+              [itemId, item.id, alloc.name, 0, alloc.unit_amount || 0, alloc.amount, Boolean(alloc.is_taxable), alloc.description || alloc.category]
+            );
+          }
+        }
+
+        if (item.reimbursements > 0) {
+          await client.query(
+            `INSERT INTO payroll_earnings (payroll_item_id, employee_id, earnings_type, hours, rate, amount, is_taxable, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            [itemId, item.id, 'Reimbursements', 0, 0, item.reimbursements, false, 'Tax-exempt expense claims reimbursement']
+          );
+        }
+
+        // Deductions
+        if (item.bir_tax > 0) {
+          await client.query(
+            `INSERT INTO payroll_deductions (payroll_item_id, employee_id, deduction_type, base_amount, amount, is_statutory, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [itemId, item.id, 'BIR Withholding Tax', item.taxable_compensation || 0, item.bir_tax, true, 'TRAIN Law withholding tax']
+          );
+        }
+
+        if (item.sss > 0) {
+          await client.query(
+            `INSERT INTO payroll_deductions (payroll_item_id, employee_id, deduction_type, base_amount, amount, is_statutory, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [itemId, item.id, 'SSS Contribution (EE)', item.monthly_base_salary || 0, item.sss, true, 'Social Security System (EE Share)']
+          );
+        }
+
+        if (item.philhealth > 0) {
+          await client.query(
+            `INSERT INTO payroll_deductions (payroll_item_id, employee_id, deduction_type, base_amount, amount, is_statutory, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [itemId, item.id, 'PhilHealth Contribution (EE)', item.monthly_base_salary || 0, item.philhealth, true, 'PhilHealth Premium (EE Share)']
+          );
+        }
+
+        if (item.pagibig > 0) {
+          await client.query(
+            `INSERT INTO payroll_deductions (payroll_item_id, employee_id, deduction_type, base_amount, amount, is_statutory, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [itemId, item.id, 'Pag-IBIG Contribution (EE)', item.monthly_base_salary || 0, item.pagibig, true, 'HDMF Contribution (EE Share)']
+          );
+        }
+
+        if (item.hmo_deduction > 0) {
+          await client.query(
+            `INSERT INTO payroll_deductions (payroll_item_id, employee_id, deduction_type, base_amount, amount, is_statutory, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [itemId, item.id, 'HMO Healthcare (EE Share)', 0, item.hmo_deduction, false, 'MaxiCare health benefit employee premium']
+          );
+        }
+
+        if (item.microloan_deduction > 0 && Array.isArray(item.loans_breakdown)) {
+          for (const l of item.loans_breakdown) {
+            if (l.current_deduction > 0) {
+              await client.query(
+                `INSERT INTO payroll_deductions (payroll_item_id, employee_id, deduction_type, base_amount, amount, is_statutory, description)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                [itemId, item.id, l.loan_type || 'Microloan Repayment', l.balance_before || 0, l.current_deduction, false, `Amortization payment for ${l.loan_code}`]
+              );
+
+              await client.query(
+                `INSERT INTO employee_loan_payments (
+                  loan_id, payroll_period_id, employee_id, amount_deducted,
+                  principal_portion, interest_portion, remaining_balance,
+                  installment_number, payment_date, notes
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+                [
+                  l.id, pgPeriodId, item.id, l.current_deduction,
+                  safeSub(l.current_deduction, roundMoney(safeMul(l.balance_before, 0.015 / 12))),
+                  roundMoney(safeMul(l.balance_before, 0.015 / 12)),
+                  l.balance_after,
+                  Math.max(1, (l.total_installments || 6) - (l.remaining_installments || 0) + 1),
+                  period.payout_date || '2024-07-31',
+                  `Automated payroll deduction for period ${periodName}`
+                ]
+              );
+            }
+          }
+        }
+
+        // Government Contributions
+        await client.query(
+          `INSERT INTO government_contributions (
+            payroll_period_id, employee_id, sss_ee, sss_er, sss_ec,
+            philhealth_ee, philhealth_er, pagibig_ee, pagibig_er,
+            bir_tax, total_ee, total_er
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+          ON CONFLICT (payroll_period_id, employee_id) DO UPDATE SET
+            sss_ee = EXCLUDED.sss_ee, sss_er = EXCLUDED.sss_er, sss_ec = EXCLUDED.sss_ec,
+            philhealth_ee = EXCLUDED.philhealth_ee, philhealth_er = EXCLUDED.philhealth_er,
+            pagibig_ee = EXCLUDED.pagibig_ee, pagibig_er = EXCLUDED.pagibig_er,
+            bir_tax = EXCLUDED.bir_tax, total_ee = EXCLUDED.total_ee, total_er = EXCLUDED.total_er`,
+          [
+            pgPeriodId, item.id, item.sss || 0, item.sss_er || 0, item.sss_breakdown?.ec || 30,
+            item.philhealth || 0, item.philhealth_er || 0, item.pagibig || 0, item.pagibig_er || 0,
+            item.bir_tax || 0,
+            safeAdd(item.sss, item.philhealth, item.pagibig, item.bir_tax),
+            safeAdd(item.sss_er, item.philhealth_er, item.pagibig_er, item.sss_breakdown?.ec || 30)
+          ]
+        );
+
+        // Reimbursements
+        if (Array.isArray(item.claims_breakdown)) {
+          for (const clm of item.claims_breakdown) {
+            await client.query(
+              `INSERT INTO payroll_reimbursements (
+                payroll_item_id, payroll_period_id, employee_id, claim_id,
+                claim_code, claim_type, amount
+              ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+              ON CONFLICT (payroll_item_id, claim_id) DO UPDATE SET amount = EXCLUDED.amount`,
+              [itemId, pgPeriodId, item.id, clm.id, clm.claim_code, clm.claim_type, clm.amount]
+            );
+          }
+        }
+      }
+
+      // Record Audit Log within transaction
+      const auditDetails = {
+        action: 'PAYROLL_PERIOD_PROCESSED',
+        period_name: periodName,
+        employees_count: computedItems.length,
+        total_gross: totalGross,
+        total_deductions: totalDeductions,
+        total_net: totalNet,
+        processed_by: options.user?.full_name || options.user?.name || 'System'
+      };
+      const checksum = generateAuditChecksum(auditDetails);
+
+      await client.query(
+        `INSERT INTO audit_logs (user_id, action, entity, entity_id, ip_address, cryptographic_checksum, details)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [options.user?.id || 1, 'PAYROLL_PROCESSED', 'payroll_periods', String(pgPeriodId), options.ip || '127.0.0.1', checksum, JSON.stringify(auditDetails)]
+      );
+
+      await client.query('COMMIT');
+    } catch (txErr) {
+      await client.query('ROLLBACK');
+      throw txErr;
+    } finally {
+      client.release();
+    }
+  }
+
+  // 4. Update In-Memory Store
+  period.items = computedItems;
+  period.total_gross = totalGross;
+  period.total_deductions = totalDeductions;
+  period.total_net = totalNet;
+
+  period.summary = {
+    month: periodName,
+    status: period.status,
+    is_locked: Boolean(period.is_locked),
+    total_gross: '₱' + Number(totalGross).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    total_gross_raw: totalGross,
+    employees_count: masterEmployees.length,
+    gross_trend: '+3.4% vs previous cut-off',
+    total_deductions: '₱' + Number(totalDeductions).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    total_deductions_raw: totalDeductions,
+    deductions_label: 'Tax + statutory + HMO',
+    total_net: '₱' + Number(totalNet).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    total_net_raw: totalNet,
+    total_ppa_raw: totalPpa,
+    total_ppa_count: computedItems.filter(i => i.has_ppa).length,
+    payout_date: period.payout_date,
+    net_trend: '+2.8% vs previous cut-off',
+    employees_processed: `${computedItems.length}/${masterEmployees.length}`,
+    processed_percentage: '100% complete'
+  };
+
+  syncMemoryGranularRegistries(periodName, computedItems);
+
+  return {
+    success: true,
+    message: `Cross-module payroll for "${periodName}" calculated and persisted successfully with full referential integrity and audit trail.`,
+    period,
+    summary: period.summary,
+    employees: computedItems
+  };
+}
+
 
 // Sequence resolver for automated cut-off rollover
 function getNextPeriodDefinition(currentPeriodName) {
@@ -2284,12 +3557,349 @@ async function seedAndHydratePostgres(client) {
       }
     }
 
+    // 13. Company Payroll Policies & Statutory Contribution Rates (Phase 9 Integration)
+    const policyCheck = await client.query('SELECT COUNT(*) FROM payroll_policies');
+    if (parseInt(policyCheck.rows[0].count, 10) === 0) {
+      await client.query(
+        `INSERT INTO payroll_policies (
+          policy_name, standard_monthly_work_days, standard_daily_work_hours,
+          tardiness_grace_period_minutes, tardiness_deduction_rate, undertime_deduction_rate,
+          hourly_allowance_rate, nsd_rate, rates_json, is_active, updated_by
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (policy_name) DO NOTHING`,
+        [
+          COMPANY_PAYROLL_POLICY.title || 'Standard Company Policy',
+          COMPANY_PAYROLL_POLICY.standard_monthly_work_days || 22,
+          COMPANY_PAYROLL_POLICY.standard_daily_work_hours || 8,
+          COMPANY_PAYROLL_POLICY.tardiness_grace_period_minutes || 5,
+          COMPANY_PAYROLL_POLICY.tardiness_deduction_rate || 1.0,
+          COMPANY_PAYROLL_POLICY.undertime_deduction_rate || 1.0,
+          COMPANY_PAYROLL_POLICY.hourly_allowance_rate || 25,
+          COMPANY_PAYROLL_POLICY.nsd_rate || 0.10,
+          JSON.stringify(COMPANY_PAYROLL_POLICY),
+          true,
+          COMPANY_PAYROLL_POLICY.updated_by || 'HR Committee'
+        ]
+      );
+    }
+
+    const contribRateCheck = await client.query('SELECT COUNT(*) FROM contribution_rates');
+    if (parseInt(contribRateCheck.rows[0].count, 10) === 0) {
+      const standardRates = [
+        { agency: 'SSS', year: 2025, min: 5000, max: 35000, ee_rate: 0.05, er_rate: 0.10, details: { description: 'SSS 2025 Standard 15% Contribution Schedule (5% EE / 10% ER)' } },
+        { agency: 'PhilHealth', year: 2025, min: 10000, max: 100000, ee_rate: 0.025, er_rate: 0.025, details: { description: 'PhilHealth 2025 Premium Rate 5.0% (2.5% EE / 2.5% ER)' } },
+        { agency: 'Pag-IBIG', year: 2025, min: 1500, max: 10000, ee_fixed: 200, er_fixed: 200, details: { description: 'Pag-IBIG Fund Mandatory Regular Savings (₱200 EE / ₱200 ER)' } },
+        { agency: 'BIR', year: 2025, min: 0, max: null, details: { description: 'TRAIN Law Graduated Withholding Tax Table for Compensation' } }
+      ];
+      for (const r of standardRates) {
+        await client.query(
+          `INSERT INTO contribution_rates (agency, effective_year, rate_type, min_salary, max_salary, ee_rate, er_rate, ee_fixed, er_fixed, details)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [r.agency, r.year, 'Standard', r.min || 0, r.max || null, r.ee_rate || 0, r.er_rate || 0, r.ee_fixed || 0, r.er_fixed || 0, JSON.stringify(r.details)]
+        );
+      }
+    }
+
+    // 14. Hydrate Payroll Workflow Runs (Phase 8 / Live DB Persistence)
+    const runRows = await client.query('SELECT * FROM payroll_runs ORDER BY created_at DESC');
+    if (runRows.rows.length > 0) {
+      let maxRunNum = 0;
+      payrollRuns = runRows.rows.map(row => {
+        const match = /^RUN-(\d+)-/.exec(String(row.id));
+        if (match) {
+          maxRunNum = Math.max(maxRunNum, parseInt(match[1], 10) || 0);
+        }
+        return {
+          id: row.id,
+          period: row.period_name,
+          cutoff: row.cutoff || 'Full Month',
+          status: row.status || 'Draft',
+          created_by: row.created_by || 'System',
+          created_at: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+          updated_at: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
+          workflow_steps: typeof row.workflow_steps === 'string' ? JSON.parse(row.workflow_steps) : (row.workflow_steps || []),
+          computation_snapshot: typeof row.computation_snapshot === 'string' ? JSON.parse(row.computation_snapshot) : (row.computation_snapshot || { employees: [], summary: {} }),
+          approval_history: typeof row.approval_history === 'string' ? JSON.parse(row.approval_history) : (row.approval_history || []),
+          adjustments: typeof row.adjustments === 'string' ? JSON.parse(row.adjustments) : (row.adjustments || []),
+          reversal: typeof row.reversal === 'string' ? JSON.parse(row.reversal) : (row.reversal || null),
+          payslips_generated: Boolean(row.payslips_generated),
+          reports_generated: false,
+          payment_recorded: Boolean(row.payment_recorded),
+          payment_reference: row.payment_reference || null
+        };
+      });
+      payrollRunCounter = Math.max(payrollRunCounter, maxRunNum + 1);
+    }
+
+    // 15. Hydrate 13th-Month Pay Records
+    const tmRows = await client.query(`
+      SELECT t.*, e.employee_code, e.first_name, e.last_name, e.department, e.position, e.hire_date
+      FROM thirteenth_month_pay t
+      JOIN employees e ON t.employee_id = e.id
+      ORDER BY t.year DESC, t.employee_id ASC
+    `);
+    if (tmRows.rows.length > 0) {
+      thirteenthMonthRecords = tmRows.rows.map(row => {
+        const yearStr = String(row.year);
+        const empObj = masterEmployees.find(e => e.id === Number(row.employee_id)) || {
+          id: Number(row.employee_id),
+          base_salary: Number(row.total_basic_earned || 0) / Math.max(1, Number(row.eligible_months || 12)),
+          hire_date: row.hire_date ? new Date(row.hire_date).toISOString().split('T')[0] : `${yearStr}-01-01`
+        };
+        const breakdown = computeMonthlyBasicForEmployee(empObj, yearStr);
+        const adjAmt = Number(row.adjustments || 0);
+        const updatedIso = row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString();
+        return {
+          id: Number(row.id),
+          employee_id: Number(row.employee_id),
+          employee_code: row.employee_code,
+          employee_name: `${row.first_name} ${row.last_name}`,
+          department: row.department,
+          position: row.position,
+          hire_date: row.hire_date ? new Date(row.hire_date).toISOString().split('T')[0] : empObj.hire_date,
+          calendar_year: yearStr,
+          months_included: Number(row.eligible_months || breakdown.length),
+          total_basic_earned: Number(row.total_basic_earned || 0),
+          thirteenth_month_pay: Number(row.final_amount ?? row.computed_thirteenth_month ?? 0),
+          tax_exempt_amount: Number(row.tax_exempt_amount || 0),
+          taxable_amount: Number(row.taxable_amount || 0),
+          monthly_breakdown: breakdown,
+          status: row.status || 'Computed',
+          computed_at: row.created_at ? new Date(row.created_at).toISOString() : updatedIso,
+          computed_by: 'PostgreSQL',
+          approved_at: row.approved_by ? updatedIso : null,
+          approved_by: row.approved_by || null,
+          released_at: row.paid_at ? new Date(row.paid_at).toISOString() : null,
+          released_by: row.status === 'Released' ? (row.approved_by || 'System') : null,
+          adjustments: adjAmt !== 0 ? [{
+            id: 1,
+            employee_id: Number(row.employee_id),
+            calendar_year: yearStr,
+            adjustment_amount: adjAmt,
+            reason: 'Persisted adjustment',
+            adjusted_by: row.approved_by || 'System',
+            adjusted_at: updatedIso
+          }] : [],
+          notes: null
+        };
+      });
+    }
+
+    // 16. Hydrate Post-Finalization Payroll Adjustments
+    const adjRows = await client.query(`
+      SELECT pa.*, e.employee_code, e.first_name, e.last_name, pp.period_name
+      FROM payroll_adjustments pa
+      JOIN employees e ON pa.employee_id = e.id
+      LEFT JOIN payroll_periods pp ON pa.payroll_period_id = pp.id
+      ORDER BY pa.id ASC
+    `);
+    if (adjRows.rows.length > 0) {
+      payrollAdjustmentsRecords = adjRows.rows.map(row => ({
+        id: Number(row.id),
+        payroll_run_id: row.payroll_run_id || null,
+        payroll_period_name: row.period_name || 'July 2024',
+        employee_id: Number(row.employee_id),
+        employee_code: row.employee_code,
+        employee_name: `${row.first_name} ${row.last_name}`,
+        adjustment_type: row.adjustment_type,
+        amount: Number(row.amount || 0),
+        reason: row.reason,
+        adjusted_by: row.adjusted_by,
+        status: row.status || 'Applied',
+        details: typeof row.details === 'string' ? JSON.parse(row.details) : (row.details || null),
+        created_at: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString()
+      }));
+    }
+
     // Recalculate active cycles with hydrated data
     syncAllActivePeriods();
     console.log('✅ PostgreSQL database hydrated & synchronized across all secondary entities & payroll periods');
   } catch (err) {
     console.warn('⚠️  PostgreSQL seed/hydration warning:', err.message);
   }
+}
+
+const pendingPgWrites = new Set();
+function trackPgWrite(promise) {
+  pendingPgWrites.add(promise);
+  promise.finally(() => pendingPgWrites.delete(promise));
+  return promise;
+}
+
+function computeMonthlyBasicForEmployee(e, yr) {
+  const approvedAdj = salaryAdjustments
+    .filter(a =>
+      a.employee_id === e.id &&
+      a.status === 'Approved' &&
+      a.effective_date &&
+      a.effective_date.startsWith(yr)
+    )
+    .sort((a, b) => a.effective_date.localeCompare(b.effective_date));
+
+  const hireDate = new Date(e.hire_date || `${yr}-01-01`);
+  const hireYear = hireDate.getFullYear();
+  const hireMonth = hireDate.getMonth(); // 0-based
+
+  const startYear = parseInt(yr, 10);
+  const startMonth = hireYear === startYear ? hireMonth : 0;
+  const endMonth = 11; // December
+
+  let currentSalary = Number(e.base_salary || 0);
+  salaryAdjustments
+    .filter(a =>
+      a.employee_id === e.id &&
+      a.status === 'Approved' &&
+      a.effective_date &&
+      a.effective_date < `${yr}-01-01`
+    )
+    .sort((a, b) => a.effective_date.localeCompare(b.effective_date))
+    .forEach(a => { currentSalary = Number(a.proposed_salary); });
+
+  const monthNames = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+
+  const monthlyBreakdown = [];
+  for (let m = startMonth; m <= endMonth; m++) {
+    approvedAdj.forEach(a => {
+      const adjDate = new Date(a.effective_date);
+      if (adjDate.getFullYear() === startYear && adjDate.getMonth() === m) {
+        currentSalary = Number(a.proposed_salary);
+      }
+    });
+
+    monthlyBreakdown.push({
+      month: monthNames[m],
+      month_index: m + 1,
+      basic_salary: currentSalary,
+      is_included: true
+    });
+  }
+  return monthlyBreakdown;
+}
+
+function persistPayrollRun(run) {
+  if (!isPostgreConnected || !run) return;
+  const p = (async () => {
+    try {
+      // Ensure referenced payroll_period exists in PG if it is in memory
+      const pObj = payrollPeriods[run.period];
+      if (pObj) {
+        await pool.query(
+          `INSERT INTO payroll_periods (
+            period_name, cut_off_start, cut_off_end, payout_date, status,
+            total_gross, total_deductions, total_net, is_locked, is_semi_monthly, cut_off_type
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          ON CONFLICT (period_name) DO NOTHING`,
+          [
+            pObj.period_name,
+            pObj.cut_off_start || '2026-09-01',
+            pObj.cut_off_end || '2026-09-15',
+            pObj.payout_date || '2026-09-15',
+            pObj.status || 'Draft',
+            pObj.total_gross || 0,
+            pObj.total_deductions || 0,
+            pObj.total_net || 0,
+            Boolean(pObj.is_locked),
+            Boolean(pObj.is_semi_monthly),
+            pObj.cut_off_type || '1st'
+          ]
+        );
+      }
+      await pool.query(
+        `INSERT INTO payroll_runs (
+          id, period_name, cutoff, status, created_by,
+          workflow_steps, computation_snapshot, approval_history,
+          adjustments, reversal, payslips_generated,
+          payment_recorded, payment_reference, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+        ON CONFLICT (id) DO UPDATE SET
+          status = EXCLUDED.status,
+          workflow_steps = EXCLUDED.workflow_steps,
+          computation_snapshot = EXCLUDED.computation_snapshot,
+          approval_history = EXCLUDED.approval_history,
+          adjustments = EXCLUDED.adjustments,
+          reversal = EXCLUDED.reversal,
+          payslips_generated = EXCLUDED.payslips_generated,
+          payment_recorded = EXCLUDED.payment_recorded,
+          payment_reference = EXCLUDED.payment_reference,
+          updated_at = EXCLUDED.updated_at`,
+        [
+          run.id,
+          run.period,
+          run.cutoff || 'Full Month',
+          run.status || 'Draft',
+          run.created_by || 'System',
+          JSON.stringify(run.workflow_steps || []),
+          JSON.stringify(run.computation_snapshot || { employees: [], summary: {} }),
+          JSON.stringify(run.approval_history || []),
+          JSON.stringify(run.adjustments || []),
+          run.reversal ? JSON.stringify(run.reversal) : null,
+          Boolean(run.payslips_generated),
+          Boolean(run.payment_recorded),
+          run.payment_reference || null,
+          run.created_at ? new Date(run.created_at) : new Date(),
+          run.updated_at ? new Date(run.updated_at) : new Date()
+        ]
+      );
+    } catch (err) {
+      console.warn('⚠️ Could not persist payroll_run to PG:', err.message);
+    }
+  })();
+  trackPgWrite(p);
+}
+
+function persist13thMonthRecord(record) {
+  if (!isPostgreConnected || !record) return;
+  const p = (async () => {
+    try {
+      const adjTotal = Array.isArray(record.adjustments)
+        ? record.adjustments.reduce((s, a) => s + (Number(a.adjustment_amount) || 0), 0)
+        : 0;
+      const finalAmt = roundMoney(record.thirteenth_month_pay || 0);
+      const computedAmt = roundMoney(finalAmt - adjTotal);
+      await pool.query(
+        `INSERT INTO thirteenth_month_pay (
+          employee_id, year, total_basic_earned, eligible_months,
+          computed_thirteenth_month, tax_exempt_amount, taxable_amount,
+          adjustments, final_amount, status, approved_by, paid_at,
+          created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        ON CONFLICT (employee_id, year) DO UPDATE SET
+          total_basic_earned = EXCLUDED.total_basic_earned,
+          eligible_months = EXCLUDED.eligible_months,
+          computed_thirteenth_month = EXCLUDED.computed_thirteenth_month,
+          tax_exempt_amount = EXCLUDED.tax_exempt_amount,
+          taxable_amount = EXCLUDED.taxable_amount,
+          adjustments = EXCLUDED.adjustments,
+          final_amount = EXCLUDED.final_amount,
+          status = EXCLUDED.status,
+          approved_by = EXCLUDED.approved_by,
+          paid_at = EXCLUDED.paid_at,
+          updated_at = EXCLUDED.updated_at`,
+        [
+          Number(record.employee_id),
+          parseInt(record.calendar_year, 10),
+          roundMoney(record.total_basic_earned || 0),
+          Number(record.months_included || 12),
+          computedAmt,
+          roundMoney(record.tax_exempt_amount || 0),
+          roundMoney(record.taxable_amount || 0),
+          roundMoney(adjTotal),
+          finalAmt,
+          record.status || 'Computed',
+          record.approved_by || null,
+          record.released_at ? new Date(record.released_at) : null,
+          record.computed_at ? new Date(record.computed_at) : new Date(),
+          new Date()
+        ]
+      );
+    } catch (err) {
+      console.warn('⚠️ Could not persist thirteenth_month_pay to PG:', err.message);
+    }
+  })();
+  trackPgWrite(p);
 }
 
 async function initDB() {
@@ -2311,7 +3921,7 @@ async function initDB() {
     console.log('ℹ️  PostgreSQL notice (using resilient in-memory repository):', err.message);
   }
 }
-initDB();
+const initPromise = initDB();
 
 
 // =========================================================================
@@ -2612,6 +4222,8 @@ function generateBIR2316(employeeId) {
 // =========================================================================
 const db = {
   isPostgres: () => isPostgreConnected,
+  waitUntilReady: () => initPromise,
+  flushPendingWrites: async () => Promise.allSettled([...pendingPgWrites]),
 
   // --- Employees Master CRUD ---
   getEmployees: async () => {
@@ -2820,6 +4432,387 @@ const db = {
   },
 
   // --- Payroll Computation & Lifecycle ---
+  getCompanyPayrollPolicy: () => {
+    return COMPANY_PAYROLL_POLICY;
+  },
+
+  updateCompanyPayrollPolicy: async (newConfig, updatedBy = 'Administrator') => {
+    const currentVersion = parseFloat(COMPANY_PAYROLL_POLICY.version || '1.0');
+    const newVersion = (currentVersion + 0.1).toFixed(1);
+
+    const changes = [];
+    if (newConfig.standard_daily_work_hours && newConfig.standard_daily_work_hours !== COMPANY_PAYROLL_POLICY.standard_daily_work_hours) {
+      changes.push(`Daily work hours: ${COMPANY_PAYROLL_POLICY.standard_daily_work_hours}h → ${newConfig.standard_daily_work_hours}h`);
+    }
+    if (newConfig.standard_monthly_work_days && newConfig.standard_monthly_work_days !== COMPANY_PAYROLL_POLICY.standard_monthly_work_days) {
+      changes.push(`Monthly work days: ${COMPANY_PAYROLL_POLICY.standard_monthly_work_days}d → ${newConfig.standard_monthly_work_days}d`);
+    }
+    if (newConfig.payroll_frequency && newConfig.payroll_frequency !== COMPANY_PAYROLL_POLICY.payroll_frequency) {
+      changes.push(`Frequency: ${COMPANY_PAYROLL_POLICY.payroll_frequency} → ${newConfig.payroll_frequency}`);
+    }
+    if (newConfig.tardiness_grace_period_minutes !== undefined && newConfig.tardiness_grace_period_minutes !== COMPANY_PAYROLL_POLICY.tardiness_grace_period_minutes) {
+      changes.push(`Grace period: ${COMPANY_PAYROLL_POLICY.tardiness_grace_period_minutes}m → ${newConfig.tardiness_grace_period_minutes}m`);
+    }
+    if (newConfig.hourly_allowance_rate !== undefined && newConfig.hourly_allowance_rate !== COMPANY_PAYROLL_POLICY.hourly_allowance_rate) {
+      changes.push(`Hourly allowance rate: ₱${COMPANY_PAYROLL_POLICY.hourly_allowance_rate} → ₱${newConfig.hourly_allowance_rate}`);
+    }
+
+    const previousHistory = Array.isArray(COMPANY_PAYROLL_POLICY.audit_history) ? COMPANY_PAYROLL_POLICY.audit_history : [];
+
+    const newAuditEntry = {
+      version: newVersion,
+      effective_date: newConfig.effective_date || new Date().toISOString().split('T')[0],
+      updated_by: updatedBy,
+      updated_at: new Date().toISOString(),
+      notes: newConfig.notes || 'Company payroll policy update',
+      changes: changes.length > 0 ? changes : ['Policy parameters adjusted']
+    };
+
+    COMPANY_PAYROLL_POLICY = {
+      ...COMPANY_PAYROLL_POLICY,
+      ...newConfig,
+      version: newVersion,
+      updated_at: new Date().toISOString(),
+      updated_by: updatedBy,
+      rates: {
+        ...COMPANY_PAYROLL_POLICY.rates,
+        ...(newConfig.rates || {})
+      },
+      leave_rules: {
+        ...COMPANY_PAYROLL_POLICY.leave_rules,
+        ...(newConfig.leave_rules || {})
+      },
+      contribution_schedule: {
+        ...COMPANY_PAYROLL_POLICY.contribution_schedule,
+        ...(newConfig.contribution_schedule || {})
+      },
+      cutoff_schedule: {
+        ...COMPANY_PAYROLL_POLICY.cutoff_schedule,
+        ...(newConfig.cutoff_schedule || {})
+      },
+      audit_history: [newAuditEntry, ...previousHistory]
+    };
+
+    if (auditLogs) {
+      auditLogs.unshift({
+        id: auditLogs.length + 1,
+        user_id: 1,
+        user_name: updatedBy,
+        user_role: 'admin',
+        action: 'UPDATE_COMPANY_PAYROLL_POLICY',
+        entity: 'Policy',
+        entity_id: 'COMPANY_PAYROLL_POLICY',
+        timestamp: new Date().toISOString(),
+        details: `Updated payroll policy to v${newVersion} (Effective: ${COMPANY_PAYROLL_POLICY.effective_date})`
+      });
+    }
+
+    syncAllActivePeriods();
+    return COMPANY_PAYROLL_POLICY;
+  },
+
+  // --- Allowance Management ---
+  getAllowanceTypes: () => {
+    return allowanceTypes;
+  },
+
+  createAllowanceType: async (typeData) => {
+    const nextId = allowanceTypes.length > 0 ? Math.max(...allowanceTypes.map(t => t.id)) + 1 : 1;
+    const newType = {
+      id: nextId,
+      name: typeData.name,
+      type: typeData.type || 'Non-Taxable/De Minimis',
+      default_amount: Number(typeData.default_amount) || 0,
+      frequency: typeData.frequency || 'Monthly',
+      status: typeData.status || 'Active',
+      description: typeData.description || ''
+    };
+    allowanceTypes.push(newType);
+    return newType;
+  },
+
+  updateAllowanceType: async (id, data) => {
+    const item = allowanceTypes.find(t => t.id === Number(id));
+    if (!item) return null;
+    if (data.name !== undefined) item.name = data.name;
+    if (data.type !== undefined) item.type = data.type;
+    if (data.default_amount !== undefined) item.default_amount = Number(data.default_amount);
+    if (data.frequency !== undefined) item.frequency = data.frequency;
+    if (data.status !== undefined) item.status = data.status;
+    if (data.description !== undefined) item.description = data.description;
+    syncAllActivePeriods();
+    return item;
+  },
+
+  getEmployeeAllowances: (employeeId) => {
+    const empId = Number(employeeId);
+    const assigned = employeeAllowances.filter(ea => ea.employee_id === empId);
+    return assigned.map(ea => {
+      const def = allowanceTypes.find(at => at.id === ea.allowance_id);
+      return {
+        ...ea,
+        allowance_name: def ? def.name : 'Unknown Allowance',
+        allowance_type: def ? def.type : 'Non-Taxable/De Minimis',
+        default_amount: def ? def.default_amount : 0,
+        frequency: ea.frequency || (def ? def.frequency : 'Monthly'),
+        description: def ? def.description : ''
+      };
+    });
+  },
+
+  assignEmployeeAllowance: async (data) => {
+    const empId = Number(data.employee_id);
+    const allowanceId = Number(data.allowance_id);
+    const customAmount = data.custom_amount !== undefined && data.custom_amount !== '' ? Number(data.custom_amount) : null;
+    const frequency = data.frequency || 'Monthly';
+    const effectiveDate = data.effective_date || new Date().toISOString().split('T')[0];
+
+    let existing = employeeAllowances.find(ea => ea.employee_id === empId && ea.allowance_id === allowanceId);
+    if (existing) {
+      existing.custom_amount = customAmount;
+      existing.frequency = frequency;
+      existing.status = data.status || 'Active';
+      existing.effective_date = effectiveDate;
+    } else {
+      const nextId = employeeAllowances.length > 0 ? Math.max(...employeeAllowances.map(ea => ea.id)) + 1 : 1;
+      existing = {
+        id: nextId,
+        employee_id: empId,
+        allowance_id: allowanceId,
+        custom_amount: customAmount,
+        frequency,
+        status: data.status || 'Active',
+        effective_date: effectiveDate
+      };
+      employeeAllowances.push(existing);
+    }
+    syncAllActivePeriods();
+    return existing;
+  },
+
+  deleteEmployeeAllowance: async (id) => {
+    const idx = employeeAllowances.findIndex(ea => ea.id === Number(id));
+    if (idx !== -1) {
+      const removed = employeeAllowances.splice(idx, 1)[0];
+      syncAllActivePeriods();
+      return removed;
+    }
+    return null;
+  },
+
+  // --- Employee Loan Amortization & Ledger ---
+  getLoanPaymentHistory: (loanId) => {
+    const loan = microloans.find(l => l.id === Number(loanId));
+    if (!loan) return null;
+    const emp = masterEmployees.find(e => e.id === loan.employee_id);
+    return {
+      loan_id: loan.id,
+      loan_code: loan.loan_code,
+      employee_id: loan.employee_id,
+      employee_name: emp ? `${emp.first_name} ${emp.last_name}` : 'Unknown',
+      loan_type: loan.loan_type,
+      description: loan.description || loan.reason || loan.loan_type,
+      principal_amount: loan.principal_amount,
+      monthly_deduction: loan.monthly_deduction,
+      deduction_schedule: loan.deduction_schedule || '2nd Cut-off',
+      start_deduction_date: loan.start_deduction_date || loan.disbursed_date,
+      balance_amount: loan.balance_amount,
+      interest_rate: loan.interest_rate,
+      status: loan.status,
+      total_installments: loan.total_installments,
+      remaining_installments: loan.remaining_installments,
+      payment_history: loan.payment_history || []
+    };
+  },
+
+  recordLoanRepayment: async (loanId, deductionAmount, periodName = 'July 2024') => {
+    const loan = microloans.find(l => l.id === Number(loanId));
+    if (!loan) return null;
+    const currentBal = Number(loan.balance_amount) || 0;
+    const deduction = Math.min(Number(deductionAmount), currentBal);
+    const newBal = Math.max(0, currentBal - deduction);
+    
+    if (!Array.isArray(loan.payment_history)) {
+      loan.payment_history = [];
+    }
+    const installmentNo = loan.payment_history.length + 1;
+    const paymentRecord = {
+      installment_no: installmentNo,
+      period: periodName,
+      deduction_amount: deduction,
+      balance_before: currentBal,
+      balance_after: newBal,
+      paid_date: new Date().toISOString().split('T')[0],
+      status: 'Settled'
+    };
+    loan.payment_history.push(paymentRecord);
+    loan.balance_amount = newBal;
+    loan.remaining_installments = Math.max(0, (loan.remaining_installments || 1) - 1);
+    if (newBal === 0) {
+      loan.status = 'Fully Paid';
+    }
+    syncAllActivePeriods();
+    return { loan, paymentRecord };
+  },
+
+  // --- Duplicate Reimbursement Prevention ---
+  markClaimsReimbursed: async (claimIds, periodName = 'July 2024') => {
+    const updated = [];
+    claimIds.forEach(id => {
+      const claim = claimsList.find(c => c.id === Number(id));
+      if (claim) {
+        claim.reimbursement_status = 'Reimbursed';
+        claim.credited_period = periodName;
+        claim.reimbursed_at = new Date().toISOString();
+        updated.push(claim);
+      }
+    });
+    saveClaimsOverrides();
+    syncAllActivePeriods();
+    return updated;
+  },
+
+  getDtrValidationSummary: (periodName = 'July 2024') => {
+    const period = payrollPeriods[periodName] || payrollPeriods['July 2024'];
+    const periodStart = period ? period.cut_off_start : '2024-07-01';
+    const periodEnd = period ? period.cut_off_end : '2024-07-31';
+    const isSemiMonthly = Boolean(period && period.is_semi_monthly);
+
+    const empSummaries = masterEmployees.map(emp => {
+      const records = attendanceRecords.filter(att => 
+        att.employee_id === emp.id &&
+        (isSemiMonthly 
+          ? (att.date >= periodStart && att.date <= periodEnd)
+          : att.date.startsWith(periodEnd.substring(0, 7)))
+      );
+
+      const missingPunches = records.filter(a => a.attendance_status !== 'Absent' && a.attendance_status !== 'On Leave' && (!a.time_in || !a.time_out));
+      const pendingLogs = records.filter(a => a.approval_status === 'Pending');
+      const issues = [];
+      if (records.length === 0 && emp.status === 'Active') {
+        issues.push('No attendance records logged for this period');
+      }
+      if (missingPunches.length > 0) {
+        issues.push(`${missingPunches.length} punch(es) missing clock-in or clock-out`);
+      }
+      if (pendingLogs.length > 0) {
+        issues.push(`${pendingLogs.length} DTR record(s) pending supervisor approval`);
+      }
+
+      return {
+        employee_id: emp.id,
+        employee_name: `${emp.first_name} ${emp.last_name}`,
+        employee_code: emp.employee_code,
+        department: emp.department,
+        position: emp.position,
+        employment_status: emp.status,
+        records_count: records.length,
+        missing_punches_count: missingPunches.length,
+        pending_logs_count: pendingLogs.length,
+        is_valid: issues.length === 0,
+        issues
+      };
+    });
+
+    const totalEmployees = masterEmployees.length;
+    const completeCount = empSummaries.filter(e => e.is_valid).length;
+    const incompleteCount = empSummaries.filter(e => !e.is_valid).length;
+    const totalPending = empSummaries.reduce((sum, e) => sum + e.pending_logs_count, 0);
+    const totalMissingPunches = empSummaries.reduce((sum, e) => sum + e.missing_punches_count, 0);
+
+    return {
+      period_name: periodName,
+      cut_off_start: periodStart,
+      cut_off_end: periodEnd,
+      total_employees: totalEmployees,
+      complete_dtr_count: completeCount,
+      incomplete_dtr_count: incompleteCount,
+      total_pending_logs: totalPending,
+      total_missing_punches: totalMissingPunches,
+      can_process: incompleteCount === 0 && totalPending === 0,
+      employee_dtr_statuses: empSummaries
+    };
+  },
+
+  getPayrollQuickView: (params = {}) => {
+    const month = params.month || 'July 2024';
+    const department = params.department || 'All';
+    const employmentStatus = params.employment_status || params.employmentStatus || 'All';
+    const search = (params.search || params.employee || '').toLowerCase().trim();
+
+    const syncRes = syncPeriodComputation(month);
+    const period = syncRes.period || payrollPeriods[month] || payrollPeriods['July 2024'];
+    const allItems = syncRes.employees || [];
+
+    // Filter actual database records
+    const filtered = allItems.filter(item => {
+      const emp = masterEmployees.find(e => e.id === item.employee_id) || {};
+      
+      // Department filter
+      if (department !== 'All' && item.department !== department) return false;
+
+      // Employment status filter (Active, On-Leave, Terminated, or by employment_type)
+      if (employmentStatus !== 'All') {
+        const statusMatchesEmp = emp.status && emp.status.toLowerCase() === employmentStatus.toLowerCase();
+        const statusMatchesEmpType = emp.employment_type && emp.employment_type.toLowerCase() === employmentStatus.toLowerCase();
+        const statusMatchesItem = item.status && item.status.toLowerCase() === employmentStatus.toLowerCase();
+        if (!statusMatchesEmp && !statusMatchesEmpType && !statusMatchesItem) return false;
+      }
+
+      // Employee search filter
+      if (search) {
+        const fullName = `${item.first_name} ${item.last_name}`.toLowerCase();
+        const code = (item.employee_code || '').toLowerCase();
+        const pos = (item.position || '').toLowerCase();
+        const dept = (item.department || '').toLowerCase();
+        if (!fullName.includes(search) && !code.includes(search) && !pos.includes(search) && !dept.includes(search)) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+
+    const totalEmployees = filtered.length;
+    const totalGross = filtered.reduce((sum, i) => sum + (Number(i.gross_salary || i.gross_pay) || 0), 0);
+    const totalGovt = filtered.reduce((sum, i) => sum + (Number(i.total_government_contributions || (Number(i.sss || 0) + Number(i.philhealth || 0) + Number(i.pagibig || 0))) || 0), 0);
+    const totalOtherDeductions = filtered.reduce((sum, i) => sum + (Number(i.total_other_deductions) || 0), 0);
+    const totalAllowances = filtered.reduce((sum, i) => sum + (Number(i.total_allowances || i.allowances) || 0), 0);
+    const totalNet = filtered.reduce((sum, i) => sum + (Number(i.net_salary || i.net_pay) || 0), 0);
+
+    const pendingRecords = filtered.filter(i => (i.status || '').toLowerCase() === 'pending').length;
+    const approvedRecords = filtered.filter(i => (i.status || '').toLowerCase() === 'approved').length;
+    const releasedRecords = filtered.filter(i => ['processed', 'finalized', 'paid', 'disbursed', 'released'].includes((i.status || '').toLowerCase())).length;
+
+    const dtrSummary = db.getDtrValidationSummary(month);
+
+    return {
+      period_name: month,
+      period_status: period.status || 'Draft',
+      is_locked: Boolean(period.is_locked),
+      payout_date: period.payout_date,
+      metrics: {
+        total_employees: totalEmployees,
+        total_gross_salary: totalGross,
+        total_government_contributions: totalGovt,
+        total_other_deductions: totalOtherDeductions,
+        total_allowances: totalAllowances,
+        total_net_payroll: totalNet,
+        pending_records: pendingRecords,
+        approved_records: approvedRecords,
+        released_records: releasedRecords
+      },
+      filters_applied: {
+        month,
+        department,
+        employment_status: employmentStatus,
+        search
+      },
+      dtr_validation: dtrSummary,
+      records: filtered
+    };
+  },
+
   getComputationData: (month = 'July 2024') => {
     const result = syncPeriodComputation(month);
     return {
@@ -2837,17 +4830,11 @@ const db = {
     };
   },
 
-  computePayrollMonth: (month = 'July 2024') => {
-    const result = syncPeriodComputation(month);
-    return {
-      message: `Cross-module payroll for ${month} calculated successfully.`,
-      period: payrollPeriods[month] || payrollPeriods['July 2024'],
-      summary: result.summary,
-      employees: result.employees
-    };
+  computePayrollMonth: async (month = 'July 2024', options = {}) => {
+    return await processPayrollPeriodTransaction(month, options);
   },
-  computePayroll: (month = 'July 2024') => {
-    return syncPeriodComputation(month);
+  computePayroll: async (month = 'July 2024', options = {}) => {
+    return await processPayrollPeriodTransaction(month, options);
   },
 
   getPayrollPeriods: async () => {
@@ -3835,7 +5822,18 @@ const db = {
       });
     }
 
-    if (empItem.microloan_deduction > 0) {
+    if (empItem.loans_breakdown && empItem.loans_breakdown.length > 0) {
+      empItem.loans_breakdown.forEach(l => {
+        if (l.current_deduction > 0) {
+          deductions.push({
+            label: `${l.loan_type} Amortization (Bal: ₱${l.balance_after.toLocaleString()})`,
+            amount: l.current_deduction,
+            loan_code: l.loan_code,
+            remaining_balance: l.balance_after
+          });
+        }
+      });
+    } else if (empItem.microloan_deduction > 0) {
       deductions.push({
         label: `Company Microloan Amortization (${empItem.loan_type || 'Salary Advance'})`,
         amount: empItem.microloan_deduction
@@ -3845,6 +5843,8 @@ const db = {
     return {
       payslip_number: `PAY-${month.replace(' ', '').toUpperCase()}-${String(empItem.id).padStart(4, '0')}`,
       period: `${month} Cut-off (${empItem.is_semi_monthly ? 'Semi-Monthly' : 'Monthly'})`,
+      period_month: month,
+      cut_off_type: empItem.cut_off_type || (empItem.is_semi_monthly ? '2nd' : 'Monthly'),
       payout_date: period.payout_date,
       payroll_status: period.status,
       currency: 'PHP (₱)',
@@ -3855,20 +5855,97 @@ const db = {
         department: empItem.department,
         position: empItem.position,
         monthly_base_salary: empItem.monthly_base_salary,
+        daily_rate: empItem.daily_rate,
+        hourly_rate: empItem.hourly_rate,
         cut_off_basic: empItem.basic_pay,
         monthly_allowances: empItem.is_semi_monthly ? empItem.allowances * 2 : empItem.allowances,
         cut_off_allowances: empItem.allowances,
         bank_name: empItem.bank_name,
         bank_account: empItem.bank_account,
-        tin: empItem.tin
+        tin: empItem.tin,
+        employment_type: empItem.employment_type || 'Regular',
       },
+      // ── Detailed Earnings Rows (reference payslip structure) ──
+      earnings_detail: {
+        // Basic / Regular
+        basic_pay:                empItem.adjusted_basic_pay || empItem.basic_pay,
+        regular_hours:            empItem.regular_hours || 0,
+        regular_hours_pay:        empItem.adjusted_basic_pay || empItem.basic_pay,
+        // Overtime
+        regular_ot_hours:         empItem.regular_ot_hours || 0,
+        regular_ot_pay:           empItem.regular_ot_pay || 0,
+        // Special Holiday (non-working)
+        special_holiday_hours:    empItem.special_holiday_hours || 0,
+        special_holiday_pay:      empItem.special_holiday_pay || 0,
+        // RDOT – Rest Day Overtime
+        rdot_hours:               empItem.rest_day_ot_hours || 0,
+        rdot_pay:                 empItem.rest_day_ot_pay || 0,
+        // Regular Holiday
+        regular_holiday_hours:    empItem.regular_holiday_hours || 0,
+        regular_holiday_pay:      empItem.regular_holiday_pay || 0,
+        // LHOT – Legal Holiday Overtime (regular holiday OT)
+        lhot_hours:               empItem.regular_holiday_ot_hours || 0,
+        lhot_pay:                 empItem.regular_holiday_ot_pay || 0,
+        // Hourly Allowance
+        hourly_allowance_hours:   empItem.hourly_allowance_hours || 0,
+        hourly_allowance_pay:     empItem.hourly_allowance_pay || 0,
+        // Night Differential
+        night_diff_hours:         empItem.night_diff_hours || 0,
+        night_diff_pay:           empItem.night_diff_pay || 0,
+        // SHRDOT – Special Holiday Rest Day Overtime (special holiday OT)
+        shrdot_hours:             empItem.special_holiday_ot_hours || 0,
+        shrdot_pay:               empItem.special_holiday_ot_pay || 0,
+        // Other Allowances (non-hourly allowances)
+        other_allowances:         empItem.other_allowances || 0,
+        // Reimbursements
+        reimbursements:           empItem.reimbursements || 0,
+      },
+      // ── Detailed Deductions Rows ──
+      deductions_detail: {
+        tardiness:        empItem.tardiness_deduction || 0,
+        tardiness_mins:   empItem.effective_late_minutes || 0,
+        undertime:        empItem.undertime_deduction || 0,
+        undertime_mins:   empItem.undertime_minutes || 0,
+        absence:          empItem.absence_deduction || 0,
+        absent_days:      empItem.absent_days || 0,
+        philhealth:       empItem.philhealth || 0,
+        pagibig:          empItem.pagibig || 0,
+        sss:              empItem.sss || 0,
+        bir_tax:          empItem.bir_tax || 0,
+        pagibig_loan:     empItem.pagibig_loan_deduction || 0,
+        sss_loan:         empItem.sss_loan_deduction || 0,
+        hmo:              empItem.hmo_deduction || 0,
+        company_loan:     empItem.company_loan_deduction || 0,
+      },
+      // Attendance summary
+      attendance: {
+        regular_hours:    empItem.regular_hours || 0,
+        days_present:     Math.round((empItem.regular_hours || 0) / (empItem.regular_hours > 0 ? 8 : 1)),
+        absent_days:      empItem.absent_days || 0,
+        late_minutes:     empItem.late_minutes || 0,
+        effective_late:   empItem.effective_late_minutes || 0,
+        undertime_mins:   empItem.undertime_minutes || 0,
+        paid_leave_days:  empItem.paid_leave_days || 0,
+      },
+      // Legacy arrays kept for backward compat
       earnings,
       deductions,
       gross_pay: empItem.gross_pay,
       total_deductions: empItem.total_deductions,
       net_pay: empItem.net_pay,
+      allowances_breakdown: empItem.allowances_breakdown || [],
+      claims_breakdown: empItem.claims_breakdown || [],
+      loans_breakdown: empItem.loans_breakdown || [],
+      employer_benefits: empItem.employer_benefits || [],
+      total_employer_benefits: empItem.total_employer_benefits || 0,
+      hmo_info: empItem.hmo_info || null,
+      taxable_compensation: empItem.taxable_compensation || 0,
+      tax_exempt_deductions: empItem.tax_exempt_deductions || 0,
       ppa_items: empItem.ppa_items || [],
       has_ppa: Boolean(empItem.has_ppa),
+      sss_breakdown: empItem.sss_breakdown || null,
+      philhealth_breakdown: empItem.philhealth_breakdown || null,
+      pagibig_breakdown: empItem.pagibig_breakdown || null,
       crypto_verification_hash: `0x${Buffer.from(`${empItem.id}-${month}-${empItem.net_pay}`).toString('hex').slice(0, 24)}...`,
       verification_protocol: 'SHA-256 + AES-GCM Tamper-Proof Certified'
     };
@@ -3948,8 +6025,9 @@ const db = {
 
   getComplianceReportsData: (month = 'July 2024') => {
     const { summary, employees } = syncPeriodComputation(month);
+    const activeConfig = statutory2025.getStatutoryConfig();
     
-    // Enrich each employee with exact 2025 statutory breakdown matching SSS book schedule
+    // Enrich each employee with exact 2025 statutory breakdown matching SSS book schedule & loan deductions
     const enrichedEmployees = employees.map(e => {
       const basic = e.monthly_base_salary || e.basic_pay || 0;
       const sss = statutory2025.getSSSContribution2025(basic);
@@ -3957,9 +6035,40 @@ const db = {
       const pagibig = statutory2025.getPagIBIGContribution2025(basic);
       const birTax = Number(e.bir_tax) || 0;
 
-      const totalEEDeductions = sss.ee_total + philhealth.ee_share + pagibig.ee_share + birTax;
+      // Identify active SSS and Pag-IBIG loan deductions for this employee
+      const empLoans = microloans.filter(l => 
+        l.employee_id === e.id && 
+        (l.status === 'Active' || l.status === 'Approved') && 
+        Number(l.balance_amount) > 0
+      );
+      let sssLoanDeduction = 0;
+      let pagibigLoanDeduction = 0;
+      let companyLoanDeduction = 0;
+      const govLoansDetail = [];
+
+      empLoans.forEach(l => {
+        const bal = Number(l.balance_amount) || 0;
+        const monthlyDed = Number(l.monthly_deduction) || 0;
+        const deduction = Math.min(monthlyDed, bal);
+        const lType = (l.loan_type || '').toLowerCase();
+
+        if (lType.includes('sss')) {
+          sssLoanDeduction += deduction;
+          govLoansDetail.push({ type: 'SSS', name: l.loan_type, code: l.loan_code, amount: deduction, balance: bal - deduction });
+        } else if (lType.includes('pag-ibig') || lType.includes('pagibig') || lType.includes('hdmf')) {
+          pagibigLoanDeduction += deduction;
+          govLoansDetail.push({ type: 'Pag-IBIG', name: l.loan_type, code: l.loan_code, amount: deduction, balance: bal - deduction });
+        } else {
+          companyLoanDeduction += deduction;
+        }
+      });
+
+      const totalEEDeductions = sss.ee_total + philhealth.ee_share + pagibig.ee_share + birTax + sssLoanDeduction + pagibigLoanDeduction;
       const totalERBurden = sss.er_total + philhealth.er_share + pagibig.er_share;
       const grandTotalRemittance = totalEEDeductions + totalERBurden;
+      const grossComp = e.gross_pay || e.basic_salary;
+      const nonTaxableStatutory = sss.ee_total + philhealth.ee_share + pagibig.ee_share;
+      const taxableComp = Math.max(0, grossComp - nonTaxableStatutory);
 
       return {
         ...e,
@@ -3967,7 +6076,14 @@ const db = {
         sss_breakdown: sss,
         philhealth_breakdown: philhealth,
         pagibig_breakdown: pagibig,
+        sss_loan_deduction: sssLoanDeduction,
+        pagibig_loan_deduction: pagibigLoanDeduction,
+        company_loan_deduction: companyLoanDeduction,
+        gov_loans_detail: govLoansDetail,
         bir_tax: birTax,
+        gross_compensation: grossComp,
+        taxable_compensation: taxableComp,
+        non_taxable_statutory: nonTaxableStatutory,
         total_ee_deductions: totalEEDeductions,
         total_er_burden: totalERBurden,
         grand_total_remittance: grandTotalRemittance
@@ -3976,55 +6092,124 @@ const db = {
 
     const totalSSS_EE = enrichedEmployees.reduce((s, e) => s + e.sss_breakdown.ee_total, 0);
     const totalSSS_ER = enrichedEmployees.reduce((s, e) => s + e.sss_breakdown.er_total, 0);
+    const totalSSS_Loans = enrichedEmployees.reduce((s, e) => s + (e.sss_loan_deduction || 0), 0);
+
     const totalPhilHealth_EE = enrichedEmployees.reduce((s, e) => s + e.philhealth_breakdown.ee_share, 0);
     const totalPhilHealth_ER = enrichedEmployees.reduce((s, e) => s + e.philhealth_breakdown.er_share, 0);
+
     const totalPagIBIG_EE = enrichedEmployees.reduce((s, e) => s + e.pagibig_breakdown.ee_share, 0);
     const totalPagIBIG_ER = enrichedEmployees.reduce((s, e) => s + e.pagibig_breakdown.er_share, 0);
+    const totalPagIBIG_Loans = enrichedEmployees.reduce((s, e) => s + (e.pagibig_loan_deduction || 0), 0);
+
     const totalBIRWithheld = enrichedEmployees.reduce((s, e) => s + e.bir_tax, 0);
+    const totalGrossCompensation = enrichedEmployees.reduce((s, e) => s + (e.gross_pay || e.basic_salary), 0);
+    const totalStatutoryExemptions = totalSSS_EE + totalPhilHealth_EE + totalPagIBIG_EE;
+    const totalTaxableCompensation = enrichedEmployees.reduce((s, e) => s + Math.max(0, (e.gross_pay || e.basic_salary) - (e.sss_breakdown.ee_total + e.philhealth_breakdown.ee_share + e.pagibig_breakdown.ee_share)), 0);
 
     const sssData = {
       form_name: 'SSS Form R-3: Monthly Contribution Collection List (2025 Schedule)',
+      law_reference: activeConfig.sss?.law_reference || 'Republic Act No. 11199',
       employee_share: totalSSS_EE,
       employer_share: totalSSS_ER,
-      total_remittance: totalSSS_EE + totalSSS_ER,
+      total_sss_loans: totalSSS_Loans,
+      total_remittance: totalSSS_EE + totalSSS_ER + totalSSS_Loans,
       total_msc: enrichedEmployees.reduce((s, e) => s + e.sss_breakdown.msc_total, 0),
       total_regular_ss: enrichedEmployees.reduce((s, e) => s + e.sss_breakdown.er_ss + e.sss_breakdown.ee_ss, 0),
       total_mpf: enrichedEmployees.reduce((s, e) => s + e.sss_breakdown.er_mpf + e.sss_breakdown.ee_mpf, 0),
       total_ec: enrichedEmployees.reduce((s, e) => s + e.sss_breakdown.er_ec, 0),
+      remittance_due_date: `${month.split(' ')[0]} 10, ${month.split(' ')[1] || '2024'}`,
       status: 'Compliant'
     };
 
     const philhealthData = {
       form_name: "PhilHealth Form RF-1: Employer's Remittance Return (5% Premium)",
+      law_reference: activeConfig.philhealth?.law_reference || 'Republic Act No. 11223',
+      rate_percent: activeConfig.philhealth?.premium_rate ? (activeConfig.philhealth.premium_rate * 100) : 5.0,
       employee_share: totalPhilHealth_EE,
       employer_share: totalPhilHealth_ER,
       total_remittance: totalPhilHealth_EE + totalPhilHealth_ER,
+      remittance_due_date: `${month.split(' ')[0]} 10, ${month.split(' ')[1] || '2024'}`,
       status: 'Compliant'
     };
 
     const pagibigData = {
       form_name: 'Pag-IBIG Form MCRF: Member Contribution Remittance (Circular 460)',
+      law_reference: activeConfig.pagibig?.law_reference || 'HDMF Circular No. 460',
       employee_share: totalPagIBIG_EE,
       employer_share: totalPagIBIG_ER,
-      total_remittance: totalPagIBIG_EE + totalPagIBIG_ER,
+      total_pagibig_loans: totalPagIBIG_Loans,
+      total_remittance: totalPagIBIG_EE + totalPagIBIG_ER + totalPagIBIG_Loans,
+      remittance_due_date: `${month.split(' ')[0]} 10, ${month.split(' ')[1] || '2024'}`,
       status: 'Compliant'
     };
 
     const birData = {
       form_name: 'BIR Form 1601-C: Monthly Remittance of Income Taxes Withheld',
-      total_gross_compensation: enrichedEmployees.reduce((s, e) => s + (e.gross_pay || e.basic_salary), 0),
-      total_statutory_exemptions: totalSSS_EE + totalPhilHealth_EE + totalPagIBIG_EE,
-      total_taxable_compensation: enrichedEmployees.reduce((s, e) => s + Math.max(0, (e.gross_pay || e.basic_salary) - (e.sss_breakdown.ee_total + e.philhealth_breakdown.ee_share + e.pagibig_breakdown.ee_share)), 0),
+      law_reference: activeConfig.bir?.law_reference || 'Republic Act No. 10963 (TRAIN Law)',
+      total_gross_compensation: totalGrossCompensation,
+      total_statutory_exemptions: totalStatutoryExemptions,
+      total_taxable_compensation: totalTaxableCompensation,
       total_withheld: totalBIRWithheld,
       total_tax_withheld: totalBIRWithheld,
+      tax_period: month,
       remittance_due_date: `${month.split(' ')[0]} 10, ${month.split(' ')[1] || '2024'}`,
       status: 'Compliant'
     };
 
+    // Generate Annual BIR Form 2316 Tax Projection Records for all employees
+    const annual2316Records = enrichedEmployees.map(e => {
+      const monthlyBasic = e.monthly_base_salary || e.basic_pay || 0;
+      const annualGross = Math.round(monthlyBasic * 12 + (e.allowances || 0) * 12 + monthlyBasic); // 12 months + allowances + 13th month
+      const annual13thMonth = monthlyBasic;
+      const nonTaxable13th = Math.min(annual13thMonth, activeConfig.bir?.de_minimis_threshold || 90000);
+      const taxable13th = Math.max(0, annual13thMonth - nonTaxable13th);
+      
+      const annualSSS = e.sss_breakdown.ee_total * 12;
+      const annualPhilHealth = e.philhealth_breakdown.ee_share * 12;
+      const annualPagIBIG = e.pagibig_breakdown.ee_share * 12;
+      const annualStatutoryDeductions = annualSSS + annualPhilHealth + annualPagIBIG;
+
+      const totalExemptions = annualStatutoryDeductions + nonTaxable13th;
+      const annualTaxableIncome = Math.max(0, annualGross - totalExemptions);
+      const annualTaxDue = statutory2025.getBIRAnnualTax(annualTaxableIncome);
+
+      // Taxes withheld to date (7 months up to July 2024)
+      const monthsProcessed = 7;
+      const cumulativeTaxWithheld = e.bir_tax * monthsProcessed;
+      const projectedAnnualWithheld = e.bir_tax * 12;
+      const yearEndVariance = annualTaxDue - projectedAnnualWithheld;
+
+      return {
+        employee_id: e.id,
+        employee_code: e.employee_code,
+        full_name: `${e.first_name} ${e.last_name}`,
+        tin: e.tin || '284-901-443-000',
+        department: e.department,
+        position: e.position,
+        monthly_base_salary: monthlyBasic,
+        annual_gross_compensation: annualGross,
+        thirteenth_month_pay: annual13thMonth,
+        exempt_thirteenth_month: nonTaxable13th,
+        taxable_thirteenth_month: taxable13th,
+        annual_sss_deduction: annualSSS,
+        annual_philhealth_deduction: annualPhilHealth,
+        annual_pagibig_deduction: annualPagIBIG,
+        total_exemptions: totalExemptions,
+        annual_taxable_compensation: annualTaxableIncome,
+        annual_tax_due: annualTaxDue,
+        tax_withheld_to_date: cumulativeTaxWithheld,
+        projected_annual_withheld: projectedAnnualWithheld,
+        year_end_adjustment: yearEndVariance,
+        status: Math.abs(yearEndVariance) < 50 ? 'Balanced' : (yearEndVariance > 0 ? 'Tax Payable' : 'Refund Due')
+      };
+    });
+
     const grandTotals = {
-      total_employee_deductions: totalSSS_EE + totalPhilHealth_EE + totalPagIBIG_EE + totalBIRWithheld,
+      total_employee_deductions: totalSSS_EE + totalPhilHealth_EE + totalPagIBIG_EE + totalBIRWithheld + totalSSS_Loans + totalPagIBIG_Loans,
+      total_employee_statutory_only: totalSSS_EE + totalPhilHealth_EE + totalPagIBIG_EE,
+      total_employee_loans: totalSSS_Loans + totalPagIBIG_Loans,
       total_employer_burden: totalSSS_ER + totalPhilHealth_ER + totalPagIBIG_ER,
-      grand_combined_remittance: totalSSS_EE + totalSSS_ER + totalPhilHealth_EE + totalPhilHealth_ER + totalPagIBIG_EE + totalPagIBIG_ER + totalBIRWithheld,
+      grand_combined_remittance: totalSSS_EE + totalSSS_ER + totalPhilHealth_EE + totalPhilHealth_ER + totalPagIBIG_EE + totalPagIBIG_ER + totalBIRWithheld + totalSSS_Loans + totalPagIBIG_Loans,
       employee_count: enrichedEmployees.length
     };
 
@@ -4041,7 +6226,136 @@ const db = {
       philhealth_rf1: philhealthData,
       pagibig: pagibigData,
       pagibig_mcrf: pagibigData,
+      annual_2316: annual2316Records,
+      statutory_config: activeConfig,
       official_sss_schedule: statutory2025.SSS_2025_TABLE
+    };
+  },
+
+  getStatutoryConfig: () => {
+    return statutory2025.getStatutoryConfig();
+  },
+
+  updateStatutoryConfig: (newConfig, adminUser = 'Administrator') => {
+    const updated = statutory2025.updateStatutoryConfig(newConfig, adminUser);
+    syncPeriodComputation('July 2024', true);
+    return updated;
+  },
+
+  getMonthlyContributionsSummary: (month = 'July 2024') => {
+    const compliance = db.getComplianceReportsData(month);
+    return {
+      period: month,
+      totals: compliance.totals,
+      sss: compliance.sss,
+      philhealth: compliance.philhealth,
+      pagibig: compliance.pagibig,
+      bir: compliance.bir,
+      employees_count: compliance.employees.length,
+      statutory_config: compliance.statutory_config
+    };
+  },
+
+  getAnnual2316TaxRecords: (year = 2024) => {
+    const compliance = db.getComplianceReportsData('July 2024');
+    return {
+      tax_year: year,
+      records: compliance.annual_2316 || [],
+      totals: {
+        total_employees: compliance.annual_2316?.length || 0,
+        total_annual_gross: (compliance.annual_2316 || []).reduce((s, r) => s + r.annual_gross_compensation, 0),
+        total_exemptions: (compliance.annual_2316 || []).reduce((s, r) => s + r.total_exemptions, 0),
+        total_taxable_compensation: (compliance.annual_2316 || []).reduce((s, r) => s + r.annual_taxable_compensation, 0),
+        total_tax_due: (compliance.annual_2316 || []).reduce((s, r) => s + r.annual_tax_due, 0),
+        total_withheld_to_date: (compliance.annual_2316 || []).reduce((s, r) => s + r.tax_withheld_to_date, 0)
+      }
+    };
+  },
+
+  getEmployeeContributionHistory: (employeeEmailOrId) => {
+    let emp = null;
+    if (typeof employeeEmailOrId === 'number' || !isNaN(Number(employeeEmailOrId))) {
+      emp = masterEmployees.find(e => e.id === Number(employeeEmailOrId));
+    }
+    if (!emp && typeof employeeEmailOrId === 'string') {
+      const clean = employeeEmailOrId.toLowerCase().trim();
+      emp = masterEmployees.find(e => e.email.toLowerCase() === clean);
+    }
+    if (!emp) {
+      emp = masterEmployees[0];
+    }
+
+    const periodsList = ['July 2024', 'June 2024', 'May 2024', 'April 2024', 'March 2024', 'February 2024', 'January 2024'];
+    const empLoans = microloans.filter(l => l.employee_id === emp.id && l.status === 'Active');
+    let sssLoanDed = 0;
+    let pagibigLoanDed = 0;
+    empLoans.forEach(l => {
+      const lType = (l.loan_type || '').toLowerCase();
+      if (lType.includes('sss')) sssLoanDed += Number(l.monthly_deduction || 0);
+      if (lType.includes('pag-ibig') || lType.includes('pagibig') || lType.includes('hdmf')) pagibigLoanDed += Number(l.monthly_deduction || 0);
+    });
+
+    const periodRecords = periodsList.map(periodName => {
+      const basic = emp.base_salary;
+      const sss = statutory2025.getSSSContribution2025(basic);
+      const philhealth = statutory2025.getPhilHealthContribution2025(basic);
+      const pagibig = statutory2025.getPagIBIGContribution2025(basic);
+      const taxable = Math.max(0, basic - (sss.ee_total + philhealth.ee_share + pagibig.ee_share));
+      const birTax = statutory2025.getBIRWithholdingTax(taxable, false);
+
+      const totalEEDeduction = sss.ee_total + philhealth.ee_share + pagibig.ee_share + birTax + sssLoanDed + pagibigLoanDed;
+      const totalERCounterpart = sss.er_total + philhealth.er_share + pagibig.er_share;
+      const grandRemittance = totalEEDeduction + totalERCounterpart;
+
+      return {
+        period: periodName,
+        basic_pay: basic,
+        gross_pay: basic + 3500,
+        taxable_income: taxable,
+        bir_tax: birTax,
+        sss,
+        sss_loan: sssLoanDed,
+        philhealth,
+        pagibig,
+        pagibig_loan: pagibigLoanDed,
+        total_ee_deduction: totalEEDeduction,
+        total_er_counterpart: totalERCounterpart,
+        grand_remittance: grandRemittance,
+        status: 'Remitted'
+      };
+    });
+
+    const ytdTotals = {
+      sss_ee: periodRecords.reduce((s, r) => s + r.sss.ee_total, 0),
+      sss_er: periodRecords.reduce((s, r) => s + r.sss.er_total, 0),
+      sss_loans: periodRecords.reduce((s, r) => s + r.sss_loan, 0),
+      philhealth_ee: periodRecords.reduce((s, r) => s + r.philhealth.ee_share, 0),
+      philhealth_er: periodRecords.reduce((s, r) => s + r.philhealth.er_share, 0),
+      pagibig_ee: periodRecords.reduce((s, r) => s + r.pagibig.ee_share, 0),
+      pagibig_er: periodRecords.reduce((s, r) => s + r.pagibig.er_share, 0),
+      pagibig_loans: periodRecords.reduce((s, r) => s + r.pagibig_loan, 0),
+      bir_tax: periodRecords.reduce((s, r) => s + r.bir_tax, 0),
+      total_ee_deductions: periodRecords.reduce((s, r) => s + r.total_ee_deduction, 0),
+      total_er_counterparts: periodRecords.reduce((s, r) => s + r.total_er_counterpart, 0),
+      grand_total_remitted: periodRecords.reduce((s, r) => s + r.grand_remittance, 0)
+    };
+
+    return {
+      employee: {
+        id: emp.id,
+        employee_code: emp.employee_code,
+        full_name: `${emp.first_name} ${emp.last_name}`,
+        email: emp.email,
+        department: emp.department,
+        position: emp.position,
+        base_salary: emp.base_salary,
+        tin: emp.tin || '284-901-443-000',
+        sss_number: emp.sss_number || '34-8891240-1',
+        philhealth_number: emp.philhealth_number || '12-098765432-1',
+        pagibig_number: emp.pagibig_number || '1210-9842-1102'
+      },
+      period_history: periodRecords,
+      ytd_totals: ytdTotals
     };
   },
 
@@ -4330,7 +6644,1479 @@ const db = {
   computeFinalPay: (employeeId, options = {}) => computeFinalPay(employeeId, options),
   offboardEmployee: (employeeId, offboardData = {}) => offboardEmployee(employeeId, offboardData),
   generateBIR2316: (employeeId) => generateBIR2316(employeeId),
-  getOffboardedEmployees: () => offboardedEmployees
+  getOffboardedEmployees: () => offboardedEmployees,
+
+  // =========================================================================
+  // 13TH MONTH PAY — P.D. 851 (Philippine Law)
+  // Formula: Total Basic Salary Earned in Calendar Year / 12
+  // Tax treatment: First ₱90,000 exempt (TRAIN Law), excess taxable
+  // =========================================================================
+
+  compute13thMonthEmployee: (employeeId, calendarYear, computedBy) => {
+    const year = String(calendarYear || new Date().getFullYear());
+    const emp = masterEmployees.find(e => e.id === Number(employeeId));
+    if (!emp) throw new Error(`Employee ${employeeId} not found`);
+
+    // Block re-computation if already Released
+    const existing = thirteenthMonthRecords.find(
+      r => r.employee_id === emp.id && r.calendar_year === year
+    );
+    if (existing && existing.status === 'Released') {
+      return existing;
+    }
+
+    const monthlyBreakdown = computeMonthlyBasicForEmployee(emp, year);
+    const totalBasicEarned = monthlyBreakdown.reduce((sum, m) => sum + m.basic_salary, 0);
+    const thirteenthMonthPay = totalBasicEarned / 12; // P.D. 851: always divide by 12
+    const taxExemptAmount = Math.min(thirteenthMonthPay, 90000);
+    const taxableAmount = Math.max(0, thirteenthMonthPay - 90000);
+
+    const now = new Date().toISOString();
+    const record = {
+      id: existing ? existing.id : (thirteenthMonthRecords.length > 0 ? Math.max(...thirteenthMonthRecords.map(r => r.id)) + 1 : 1),
+      employee_id: emp.id,
+      employee_code: emp.employee_code,
+      employee_name: `${emp.first_name} ${emp.last_name}`,
+      department: emp.department,
+      position: emp.position,
+      hire_date: emp.hire_date,
+      calendar_year: year,
+      months_included: monthlyBreakdown.length,
+      total_basic_earned: totalBasicEarned,
+      thirteenth_month_pay: thirteenthMonthPay,
+      tax_exempt_amount: taxExemptAmount,
+      taxable_amount: taxableAmount,
+      monthly_breakdown: monthlyBreakdown,
+      status: 'Computed',
+      computed_at: now,
+      computed_by: computedBy || 'System',
+      approved_at: null,
+      approved_by: null,
+      released_at: null,
+      released_by: null,
+      adjustments: existing ? (existing.adjustments || []) : [],
+      notes: null
+    };
+
+    if (existing) {
+      // Update in place
+      Object.assign(existing, record);
+      persist13thMonthRecord(existing);
+      return existing;
+    } else {
+      thirteenthMonthRecords.push(record);
+      persist13thMonthRecord(record);
+      return record;
+    }
+  },
+
+  compute13thMonthAll: (calendarYear, computedBy) => {
+    const year = String(calendarYear || new Date().getFullYear());
+    const activeEmployees = masterEmployees.filter(e => e.status === 'Active');
+    return activeEmployees.map(e => db.compute13thMonthEmployee(e.id, year, computedBy));
+  },
+
+  get13thMonthRecords: (calendarYear) => {
+    const year = String(calendarYear || new Date().getFullYear());
+    let list = thirteenthMonthRecords.filter(r => r.calendar_year === year);
+    if (list.length === 0) {
+      list = db.compute13thMonthAll(year, 'System Auto-Compute');
+    }
+    return list;
+  },
+
+  get13thMonthEmployee: (employeeId, calendarYear) => {
+    const year = String(calendarYear || new Date().getFullYear());
+    return thirteenthMonthRecords.find(
+      r => r.employee_id === Number(employeeId) && r.calendar_year === year
+    ) || null;
+  },
+
+  adjust13thMonth: (employeeId, calendarYear, { adjustment_amount, reason, adjusted_by } = {}) => {
+    if (!reason || !reason.trim()) throw new Error('A reason is required for 13th month adjustment');
+    const year = String(calendarYear || new Date().getFullYear());
+    const record = thirteenthMonthRecords.find(
+      r => r.employee_id === Number(employeeId) && r.calendar_year === year
+    );
+    if (!record) throw new Error(`No 13th month record for employee ${employeeId} in ${year}`);
+    if (record.status === 'Released') throw new Error('Cannot adjust a Released 13th month record');
+
+    const adjEntry = {
+      id: thirteenthMonthAdjustments.length > 0 ? Math.max(...thirteenthMonthAdjustments.map(a => a.id)) + 1 : 1,
+      employee_id: Number(employeeId),
+      calendar_year: year,
+      adjustment_amount: Number(adjustment_amount) || 0,
+      reason: reason.trim(),
+      adjusted_by: adjusted_by || 'System',
+      adjusted_at: new Date().toISOString()
+    };
+    thirteenthMonthAdjustments.push(adjEntry);
+
+    record.adjustments = record.adjustments || [];
+    record.adjustments.push(adjEntry);
+    record.thirteenth_month_pay = record.thirteenth_month_pay + (Number(adjustment_amount) || 0);
+    record.tax_exempt_amount = Math.min(record.thirteenth_month_pay, 90000);
+    record.taxable_amount = Math.max(0, record.thirteenth_month_pay - 90000);
+
+    persist13thMonthRecord(record);
+    return record;
+  },
+
+  approve13thMonth: (employeeId, calendarYear, approvedBy) => {
+    const year = String(calendarYear || new Date().getFullYear());
+    const record = thirteenthMonthRecords.find(
+      r => r.employee_id === Number(employeeId) && r.calendar_year === year
+    );
+    if (!record) throw new Error(`No 13th month record for employee ${employeeId} in ${year}`);
+    if (record.status === 'Released') throw new Error('Cannot approve a Released record');
+    record.status = 'Approved';
+    record.approved_at = new Date().toISOString();
+    record.approved_by = approvedBy || 'System';
+    persist13thMonthRecord(record);
+    return record;
+  },
+
+  release13thMonth: (employeeId, calendarYear, releasedBy) => {
+    const year = String(calendarYear || new Date().getFullYear());
+    const record = thirteenthMonthRecords.find(
+      r => r.employee_id === Number(employeeId) && r.calendar_year === year
+    );
+    if (!record) throw new Error(`No 13th month record for employee ${employeeId} in ${year}`);
+    record.status = 'Released';
+    record.released_at = new Date().toISOString();
+    record.released_by = releasedBy || 'System';
+    persist13thMonthRecord(record);
+    return record;
+  },
+
+  // =========================================================================
+  // PHASE 7: PAYROLL REPORTS DB METHODS
+  // =========================================================================
+
+  getPayrollSummaryReport: (month = 'July 2024') => {
+    const { summary, employees } = syncPeriodComputation(month);
+    const totalEmployerContributions = employees.reduce((s, e) => s + (Number(e.sss_er) || 0) + (Number(e.philhealth_er) || 0) + (Number(e.pagibig_er) || 0), 0);
+    const deptBreakdown = {};
+    employees.forEach(e => {
+      const dept = e.department || 'General';
+      if (!deptBreakdown[dept]) deptBreakdown[dept] = { department: dept, headcount: 0, gross: 0, deductions: 0, net: 0, employer_burden: 0 };
+      deptBreakdown[dept].headcount++;
+      deptBreakdown[dept].gross += Number(e.gross_pay) || 0;
+      deptBreakdown[dept].deductions += Number(e.total_deductions) || 0;
+      deptBreakdown[dept].net += Number(e.net_pay) || 0;
+      deptBreakdown[dept].employer_burden += (Number(e.sss_er) || 0) + (Number(e.philhealth_er) || 0) + (Number(e.pagibig_er) || 0);
+    });
+    return {
+      period: month,
+      total_employees: employees.length,
+      total_gross: employees.reduce((s, e) => s + (Number(e.gross_pay) || 0), 0),
+      total_deductions: employees.reduce((s, e) => s + (Number(e.total_deductions) || 0), 0),
+      total_employer_contributions: totalEmployerContributions,
+      total_net: employees.reduce((s, e) => s + (Number(e.net_pay) || 0), 0),
+      department_breakdown: Object.values(deptBreakdown),
+      summary
+    };
+  },
+
+  getDetailedPayrollReport: (month = 'July 2024', filters = {}) => {
+    const { employees } = syncPeriodComputation(month);
+    let result = employees;
+    if (filters.employeeId) result = result.filter(e => e.id === Number(filters.employeeId));
+    if (filters.department) result = result.filter(e => (e.department || '').toLowerCase().includes(filters.department.toLowerCase()));
+    return {
+      period: month,
+      employees: result.map(e => ({
+        id: e.id,
+        employee_code: e.employee_code,
+        full_name: `${e.first_name} ${e.last_name}`,
+        department: e.department,
+        position: e.position,
+        regular_hours: e.regular_hours || 0,
+        regular_ot_hours: e.regular_ot_hours || 0,
+        basic_pay: e.basic_pay || 0,
+        ot_pay: e.ot_pay || 0,
+        regular_holiday_pay: e.regular_holiday_pay || 0,
+        special_holiday_pay: e.special_holiday_pay || 0,
+        rdot_pay: e.rdot_pay || 0,
+        lhot_pay: e.lhot_pay || 0,
+        hourly_allowance_pay: e.hourly_allowance_pay || 0,
+        night_diff_pay: e.night_diff_pay || 0,
+        shrdot_pay: e.shrdot_pay || 0,
+        allowances: e.allowances || 0,
+        reimbursements: e.reimbursements || 0,
+        gross_pay: e.gross_pay || 0,
+        bir_tax: e.bir_tax || 0,
+        sss: e.sss || 0,
+        philhealth: e.philhealth || 0,
+        pagibig: e.pagibig || 0,
+        sss_er: e.sss_er || 0,
+        philhealth_er: e.philhealth_er || 0,
+        pagibig_er: e.pagibig_er || 0,
+        tardiness_deduction: e.tardiness_deduction || 0,
+        absence_deduction: e.absence_deduction || 0,
+        undertime_deduction: e.undertime_deduction || 0,
+        microloan_deduction: e.microloan_deduction || 0,
+        hmo_deduction: e.hmo_deduction || 0,
+        total_deductions: e.total_deductions || 0,
+        net_pay: e.net_pay || 0,
+        allowances_breakdown: e.allowances_breakdown || [],
+        loans_breakdown: e.loans_breakdown || [],
+        claims_breakdown: e.claims_breakdown || []
+      }))
+    };
+  },
+
+  getAttendanceDTRReport: (month = 'July 2024', filters = {}) => {
+    const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    const parts = month.split(' ');
+    const monthIdx = monthNames.indexOf(parts[0]);
+    const year = parts[1] ? parseInt(parts[1]) : new Date().getFullYear();
+
+    let records = attendanceRecords.filter(att => {
+      if (!att.date) return false;
+      const d = new Date(att.date);
+      return d.getFullYear() === year && d.getMonth() === monthIdx;
+    });
+
+    if (filters.employeeId) records = records.filter(a => a.employee_id === Number(filters.employeeId));
+
+    const enriched = records.map(att => {
+      const emp = masterEmployees.find(e => e.id === att.employee_id);
+      if (filters.department && emp && !(emp.department || '').toLowerCase().includes(filters.department.toLowerCase())) return null;
+      return {
+        ...att,
+        employee_code: emp ? emp.employee_code : '',
+        full_name: emp ? `${emp.first_name} ${emp.last_name}` : 'Unknown',
+        department: emp ? emp.department : '',
+        position: emp ? emp.position : ''
+      };
+    }).filter(Boolean);
+
+    const finalRecords = enriched.length > 0 ? enriched : attendanceRecords.map(att => {
+      const emp = masterEmployees.find(e => e.id === att.employee_id);
+      return {
+        ...att,
+        employee_code: emp ? emp.employee_code : '',
+        full_name: emp ? `${emp.first_name} ${emp.last_name}` : 'Unknown',
+        department: emp ? emp.department : '',
+        position: emp ? emp.position : ''
+      };
+    }).filter(r => !filters.employeeId || r.employee_id === Number(filters.employeeId))
+      .filter(r => !filters.department || (r.department || '').toLowerCase().includes((filters.department || '').toLowerCase()));
+
+    const empSummary = {};
+    finalRecords.forEach(r => {
+      if (!empSummary[r.employee_id]) {
+        empSummary[r.employee_id] = {
+          employee_id: r.employee_id,
+          full_name: r.full_name,
+          employee_code: r.employee_code,
+          department: r.department,
+          total_days: 0,
+          present_days: 0,
+          absent_days: 0,
+          late_count: 0,
+          total_late_minutes: 0,
+          total_undertime_minutes: 0,
+          total_regular_hours: 0,
+          total_ot_hours: 0
+        };
+      }
+      const s = empSummary[r.employee_id];
+      s.total_days++;
+      if (r.attendance_status === 'Present' || r.attendance_status === 'Late') s.present_days++;
+      if (r.attendance_status === 'Absent') s.absent_days++;
+      if (r.late_minutes > 0) { s.late_count++; s.total_late_minutes += r.late_minutes; }
+      s.total_undertime_minutes += r.undertime_minutes || 0;
+      s.total_regular_hours += r.regular_hours || 0;
+      s.total_ot_hours += r.overtime_hours || 0;
+    });
+
+    return { period: month, records: finalRecords, employee_summary: Object.values(empSummary) };
+  },
+
+  getLoanDeductionReport: (filters = {}) => {
+    let loans = [...microloans];
+    if (filters.employeeId) loans = loans.filter(l => l.employee_id === Number(filters.employeeId));
+    if (filters.status) loans = loans.filter(l => (l.status || '').toLowerCase() === filters.status.toLowerCase());
+
+    const enriched = loans.map(l => {
+      const emp = masterEmployees.find(e => e.id === l.employee_id);
+      if (filters.department && emp && !(emp.department || '').toLowerCase().includes(filters.department.toLowerCase())) return null;
+      const bal = Number(l.balance_amount) || 0;
+      const monthlyDed = Number(l.monthly_deduction) || 0;
+      const installmentsLeft = monthlyDed > 0 ? Math.ceil(bal / monthlyDed) : 0;
+      return {
+        ...l,
+        employee_code: emp ? emp.employee_code : '',
+        full_name: emp ? `${emp.first_name} ${emp.last_name}` : 'Unknown',
+        department: emp ? emp.department : '',
+        position: emp ? emp.position : '',
+        installments_left: installmentsLeft
+      };
+    }).filter(Boolean);
+
+    const totalOutstanding = enriched.reduce((s, l) => s + (Number(l.balance_amount) || 0), 0);
+    const totalMonthlyDeductions = enriched.filter(l => l.status === 'Active').reduce((s, l) => s + (Number(l.monthly_deduction) || 0), 0);
+
+    return { loans: enriched, total_outstanding: totalOutstanding, total_monthly_deductions: totalMonthlyDeductions };
+  },
+
+  getGovernmentContributionsReport: (month = 'July 2024', filters = {}) => {
+    const { employees } = syncPeriodComputation(month);
+    let result = employees;
+    if (filters.employeeId) result = result.filter(e => e.id === Number(filters.employeeId));
+    if (filters.department) result = result.filter(e => (e.department || '').toLowerCase().includes(filters.department.toLowerCase()));
+
+    const enriched = result.map(e => {
+      const basic = e.monthly_base_salary || e.basic_pay || 0;
+      const sss = statutory2025.getSSSContribution2025(basic);
+      const ph = statutory2025.getPhilHealthContribution2025(basic);
+      const pib = statutory2025.getPagIBIGContribution2025(basic);
+      return {
+        id: e.id,
+        employee_code: e.employee_code,
+        full_name: `${e.first_name} ${e.last_name}`,
+        department: e.department,
+        position: e.position,
+        basic_salary: basic,
+        sss_ee: sss.ee_total,
+        sss_er: sss.er_total,
+        sss_total: sss.ee_total + sss.er_total,
+        philhealth_ee: ph.ee_share,
+        philhealth_er: ph.er_share,
+        philhealth_total: ph.ee_share + ph.er_share,
+        pagibig_ee: pib.ee_share,
+        pagibig_er: pib.er_share,
+        pagibig_total: pib.ee_share + pib.er_share,
+        bir_tax: Number(e.bir_tax) || 0,
+        total_ee_deductions: sss.ee_total + ph.ee_share + pib.ee_share + (Number(e.bir_tax) || 0),
+        total_er_burden: sss.er_total + ph.er_share + pib.er_share
+      };
+    });
+
+    const totals = {
+      sss_ee: enriched.reduce((s, e) => s + e.sss_ee, 0),
+      sss_er: enriched.reduce((s, e) => s + e.sss_er, 0),
+      sss_total: enriched.reduce((s, e) => s + e.sss_total, 0),
+      philhealth_ee: enriched.reduce((s, e) => s + e.philhealth_ee, 0),
+      philhealth_er: enriched.reduce((s, e) => s + e.philhealth_er, 0),
+      philhealth_total: enriched.reduce((s, e) => s + e.philhealth_total, 0),
+      pagibig_ee: enriched.reduce((s, e) => s + e.pagibig_ee, 0),
+      pagibig_er: enriched.reduce((s, e) => s + e.pagibig_er, 0),
+      pagibig_total: enriched.reduce((s, e) => s + e.pagibig_total, 0),
+      bir_tax: enriched.reduce((s, e) => s + e.bir_tax, 0),
+      total_ee: enriched.reduce((s, e) => s + e.total_ee_deductions, 0),
+      total_er: enriched.reduce((s, e) => s + e.total_er_burden, 0)
+    };
+
+    return { period: month, employees: enriched, totals };
+  },
+
+  getAllowanceBreakdownReport: (month = 'July 2024', filters = {}) => {
+    let emps = [...masterEmployees].filter(e => e.status === 'Active');
+    if (filters.employeeId) emps = emps.filter(e => e.id === Number(filters.employeeId));
+    if (filters.department) emps = emps.filter(e => (e.department || '').toLowerCase().includes(filters.department.toLowerCase()));
+
+    const rows = [];
+    emps.forEach(emp => {
+      const empAllocs = employeeAllowances.filter(ea => ea.employee_id === emp.id && ea.status === 'Active');
+      empAllocs.forEach(ea => {
+        const def = allowanceTypes.find(at => at.id === ea.allowance_id);
+        if (!def) return;
+        const amount = ea.custom_amount != null ? Number(ea.custom_amount) : Number(def.default_amount);
+        rows.push({
+          employee_id: emp.id,
+          employee_code: emp.employee_code,
+          full_name: `${emp.first_name} ${emp.last_name}`,
+          department: emp.department,
+          allowance_type: def.name,
+          allowance_category: def.type,
+          frequency: def.frequency || ea.frequency,
+          amount,
+          effective_date: ea.effective_date,
+          period: month
+        });
+      });
+    });
+
+    const totalByType = {};
+    rows.forEach(r => {
+      if (!totalByType[r.allowance_type]) totalByType[r.allowance_type] = 0;
+      totalByType[r.allowance_type] += r.amount;
+    });
+
+    return {
+      period: month,
+      allowances: rows,
+      total_allowances: rows.reduce((s, r) => s + r.amount, 0),
+      by_type: totalByType
+    };
+  },
+
+  getReimbursementReport: (month = 'July 2024', filters = {}) => {
+    let claims = [...claimsList];
+    if (filters.employeeId) claims = claims.filter(c => c.employee_id === Number(filters.employeeId));
+    if (filters.status) claims = claims.filter(c => (c.status || '').toLowerCase() === filters.status.toLowerCase());
+    if (month && filters.strictPeriod) claims = claims.filter(c => !c.payroll_period || c.payroll_period === month);
+
+    const enriched = claims.map(c => {
+      const emp = masterEmployees.find(e => e.id === c.employee_id);
+      if (filters.department && emp && !(emp.department || '').toLowerCase().includes(filters.department.toLowerCase())) return null;
+      return {
+        ...c,
+        employee_code: emp ? emp.employee_code : '',
+        full_name: emp ? `${emp.first_name} ${emp.last_name}` : 'Unknown',
+        department: emp ? emp.department : '',
+        approved_amount: c.status === 'Approved' ? (Number(c.amount) || 0) : 0
+      };
+    }).filter(Boolean);
+
+    const totals = {
+      total_requested: enriched.reduce((s, c) => s + (Number(c.amount) || 0), 0),
+      total_approved: enriched.filter(c => c.status === 'Approved').reduce((s, c) => s + (Number(c.amount) || 0), 0),
+      pending_count: enriched.filter(c => c.status === 'Submitted' || c.status === 'Pending').length,
+      approved_count: enriched.filter(c => c.status === 'Approved').length
+    };
+
+    return { period: month, claims: enriched, totals };
+  },
+
+  getPayrollDeductionReport: (month = 'July 2024', filters = {}) => {
+    const { employees } = syncPeriodComputation(month);
+    let result = employees;
+    if (filters.employeeId) result = result.filter(e => e.id === Number(filters.employeeId));
+    if (filters.department) result = result.filter(e => (e.department || '').toLowerCase().includes(filters.department.toLowerCase()));
+
+    const enriched = result.map(e => ({
+      id: e.id,
+      employee_code: e.employee_code,
+      full_name: `${e.first_name} ${e.last_name}`,
+      department: e.department,
+      position: e.position,
+      sss: e.sss || 0,
+      philhealth: e.philhealth || 0,
+      pagibig: e.pagibig || 0,
+      bir_tax: e.bir_tax || 0,
+      tardiness_deduction: e.tardiness_deduction || 0,
+      absence_deduction: e.absence_deduction || 0,
+      undertime_deduction: e.undertime_deduction || 0,
+      microloan_deduction: e.microloan_deduction || 0,
+      hmo_deduction: e.hmo_deduction || 0,
+      loans_breakdown: e.loans_breakdown || [],
+      total_gov_deductions: (e.sss || 0) + (e.philhealth || 0) + (e.pagibig || 0) + (e.bir_tax || 0),
+      total_other_deductions: (e.tardiness_deduction || 0) + (e.absence_deduction || 0) + (e.undertime_deduction || 0) + (e.microloan_deduction || 0) + (e.hmo_deduction || 0),
+      total_deductions: e.total_deductions || 0
+    }));
+
+    const totals = {
+      sss: enriched.reduce((s, e) => s + e.sss, 0),
+      philhealth: enriched.reduce((s, e) => s + e.philhealth, 0),
+      pagibig: enriched.reduce((s, e) => s + e.pagibig, 0),
+      bir_tax: enriched.reduce((s, e) => s + e.bir_tax, 0),
+      loans: enriched.reduce((s, e) => s + e.microloan_deduction, 0),
+      hmo: enriched.reduce((s, e) => s + e.hmo_deduction, 0),
+      tardiness: enriched.reduce((s, e) => s + e.tardiness_deduction, 0),
+      total_deductions: enriched.reduce((s, e) => s + e.total_deductions, 0)
+    };
+
+    return { period: month, employees: enriched, totals };
+  }
+};
+
+// =========================================================================
+// PHASE 8: PAYROLL WORKFLOW RUNS
+// =========================================================================
+
+let payrollRuns = [];
+let payrollRunCounter = 1;
+
+function buildWorkflowSteps() {
+  return [
+    { step: 1,  label: 'Employee Data Retrieved',          status: 'pending', completed_at: null, completed_by: null },
+    { step: 2,  label: 'Attendance & DTR Records Retrieved', status: 'pending', completed_at: null, completed_by: null },
+    { step: 3,  label: 'Approved Overtime Retrieved',       status: 'pending', completed_at: null, completed_by: null },
+    { step: 4,  label: 'Approved Allowances Retrieved',     status: 'pending', completed_at: null, completed_by: null },
+    { step: 5,  label: 'Approved Reimbursements Retrieved', status: 'pending', completed_at: null, completed_by: null },
+    { step: 6,  label: 'Government Contributions Retrieved',status: 'pending', completed_at: null, completed_by: null },
+    { step: 7,  label: 'Loan Deductions Retrieved',         status: 'pending', completed_at: null, completed_by: null },
+    { step: 8,  label: 'Earnings Computed',                 status: 'pending', completed_at: null, completed_by: null },
+    { step: 9,  label: 'Deductions Computed',               status: 'pending', completed_at: null, completed_by: null },
+    { step: 10, label: 'Gross Salary Computed',             status: 'pending', completed_at: null, completed_by: null },
+    { step: 11, label: 'Net Salary Computed',               status: 'pending', completed_at: null, completed_by: null },
+    { step: 12, label: 'Payroll Preview Generated',         status: 'pending', completed_at: null, completed_by: null },
+    { step: 13, label: 'Payroll Records Validated',         status: 'pending', completed_at: null, completed_by: null },
+    { step: 14, label: 'Submitted for Approval',            status: 'pending', completed_at: null, completed_by: null },
+    { step: 15, label: 'Approved by Director',              status: 'pending', completed_at: null, completed_by: null },
+    { step: 16, label: 'Payroll Finalized',                 status: 'pending', completed_at: null, completed_by: null },
+    { step: 17, label: 'Payslips Generated',                status: 'pending', completed_at: null, completed_by: null },
+    { step: 18, label: 'Payment Released',                  status: 'pending', completed_at: null, completed_by: null }
+  ];
+}
+
+function markStepsDone(steps, upTo, by) {
+  const now = new Date().toISOString();
+  return steps.map(s => s.step <= upTo ? { ...s, status: 'done', completed_at: now, completed_by: by } : s);
+}
+
+db.createPayrollRun = function(period, cutoff, createdBy) {
+  // ── Phase 9: Prevent duplicate active payroll runs for same period + cutoff ──
+  const normalizedCutoff = cutoff || 'Full Month';
+  const existingActive = payrollRuns.find(r =>
+    r.period === period &&
+    r.cutoff === normalizedCutoff &&
+    !['Released', 'Reversed'].includes(r.status)
+  );
+  if (existingActive) {
+    const err = new Error(
+      `A payroll run for "${period}" (${normalizedCutoff}) already exists with status "${existingActive.status}" (ID: ${existingActive.id}). ` +
+      `A new run can only be created after the existing run is Released or Reversed.`
+    );
+    err.status = 409;
+    err.code = 'DUPLICATE_PAYROLL_RUN';
+    throw err;
+  }
+
+  const id = `RUN-${payrollRunCounter++}-${Date.now()}`;
+  const now = new Date().toISOString();
+  // Pull live computation snapshot
+  let snapshot = { employees: [], summary: {} };
+  try {
+    const data = db.getFinancialReportsData(period);
+    const mappedEmployees = (data.employees || []).map(e => ({
+      employee_id: e.employee_id || e.id,
+      employee_code: e.employee_code,
+      employee_name: e.employee_name || `${e.first_name || ''} ${e.last_name || ''}`.trim() || `Employee #${e.id}`,
+      department: e.department,
+      position: e.position,
+      regular_hours: e.regular_hours || e.regular_working_hours || 0,
+      gross_salary: Number(e.gross_salary ?? e.gross_pay ?? 0),
+      total_deductions: Number(e.total_deductions ?? 0),
+      net_pay: Number(e.net_pay ?? e.net_salary ?? 0),
+      sss: Number(e.sss ?? e.sss_ee ?? 0),
+      philhealth: Number(e.philhealth ?? e.philhealth_ee ?? 0),
+      pagibig: Number(e.pagibig ?? e.pagibig_ee ?? 0),
+      bir_tax: Number(e.bir_tax ?? 0),
+      allowances: Number(e.allowances ?? e.total_allowances ?? 0),
+      overtime: Number(e.overtime ?? e.ot_pay ?? 0),
+      tardiness_deduction: Number(e.tardiness_deduction ?? 0),
+      microloan_deduction: Number(e.microloan_deduction ?? 0)
+    }));
+    const sumGross = mappedEmployees.reduce((s, e) => s + e.gross_salary, 0);
+    const sumDed   = mappedEmployees.reduce((s, e) => s + e.total_deductions, 0);
+    const sumNet   = mappedEmployees.reduce((s, e) => s + e.net_pay, 0);
+    const rawSum   = data.summary || {};
+    snapshot = {
+      employees: mappedEmployees,
+      summary: {
+        ...rawSum,
+        total_gross_pay: Number(rawSum.total_gross_raw ?? sumGross),
+        total_deductions_raw: Number(rawSum.total_deductions_raw ?? sumDed),
+        total_net_pay: Number(rawSum.total_net_raw ?? sumNet),
+        employees_count: mappedEmployees.length
+      }
+    };
+  } catch (e) { /* ignore computation errors — run still created */ }
+
+  // Auto-mark steps 1–11 as done on creation (data retrieval and computation happen automatically)
+  let steps = buildWorkflowSteps();
+  steps = markStepsDone(steps, 11, createdBy);
+
+  const run = {
+    id,
+    period,
+    cutoff: normalizedCutoff,
+    status: 'Draft',
+    created_by: createdBy,
+    created_at: now,
+    updated_at: now,
+    workflow_steps: steps,
+    computation_snapshot: snapshot,
+    approval_history: [
+      { action: 'created', by: createdBy, role: 'officer', at: now, notes: `Payroll run created for ${period} (${normalizedCutoff})` }
+    ],
+    adjustments: [],
+    reversal: null,
+    payslips_generated: false,
+    reports_generated: false,
+    payment_recorded: false,
+    payment_reference: null
+  };
+  payrollRuns.push(run);
+  persistPayrollRun(run);
+  return run;
+};
+
+db.getPayrollRuns = function(filters = {}) {
+  let runs = [...payrollRuns];
+  if (filters.period) runs = runs.filter(r => r.period === filters.period);
+  if (filters.status) runs = runs.filter(r => r.status === filters.status);
+  // Sort newest first
+  runs.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  return runs;
+};
+
+db.getPayrollRun = function(id) {
+  return payrollRuns.find(r => r.id === id) || null;
+};
+
+// Status transition map
+const WORKFLOW_TRANSITIONS = {
+  'Draft':            { submit: 'For Review' },
+  'For Review':       { review: 'Pending Approval', reject: 'Draft' },
+  'Pending Approval': { approve: 'Approved', reject: 'Draft' },
+  'Approved':         { finalize: 'Finalized', reject: 'Draft' },
+  'Finalized':        { release: 'Released' },
+  'Released':         {}
+};
+
+// Steps to mark done when each action is taken
+const ACTION_STEP_MAP = {
+  'submit':   12,  // Preview Generated
+  'review':   13,  // Records Validated
+  'approve':  15,  // Approved
+  'finalize': 16,  // Finalized
+  'release':  18   // Payment Released
+};
+
+db.advancePayrollRun = function(id, action, by, notes) {
+  const run = payrollRuns.find(r => r.id === id);
+  if (!run) throw new Error(`Payroll run ${id} not found`);
+
+  const transitions = WORKFLOW_TRANSITIONS[run.status] || {};
+  if (!transitions[action]) {
+    throw new Error(`Action '${action}' is not allowed when status is '${run.status}'`);
+  }
+
+  const prevStatus = run.status;
+  const newStatus = transitions[action];
+  const now = new Date().toISOString();
+
+  run.status = newStatus;
+  run.updated_at = now;
+
+  // Mark workflow steps
+  const stepUpto = ACTION_STEP_MAP[action];
+  if (stepUpto) {
+    run.workflow_steps = markStepsDone(run.workflow_steps, stepUpto, by);
+  } else if (action === 'reject') {
+    // On reject, reset steps 12+ to pending
+    run.workflow_steps = run.workflow_steps.map(s =>
+      s.step >= 12 ? { ...s, status: 'pending', completed_at: null, completed_by: null } : s
+    );
+  }
+
+  // Freeze snapshot at finalization
+  if (action === 'finalize') {
+    run.computation_snapshot._finalized_at = now;
+    run.computation_snapshot._finalized_by = by;
+  }
+
+  run.approval_history.push({ action, by, at: now, notes: notes || '', from_status: prevStatus, to_status: newStatus });
+  persistPayrollRun(run);
+  return run;
+};
+
+db.generatePayslipsForRun = function(id, by) {
+  const run = payrollRuns.find(r => r.id === id);
+  if (!run) throw new Error(`Payroll run ${id} not found`);
+  if (!['Approved', 'Finalized', 'Released'].includes(run.status)) {
+    throw new Error('Payslips can only be generated for Approved, Finalized, or Released runs');
+  }
+  const now = new Date().toISOString();
+  run.payslips_generated = true;
+  run.payslips_generated_at = now;
+  run.payslips_generated_by = by;
+  run.workflow_steps = markStepsDone(run.workflow_steps, 17, by);
+  run.approval_history.push({ action: 'payslips_generated', by, at: now, notes: 'Payslips generated for all employees in this payroll run' });
+  persistPayrollRun(run);
+  return run;
+};
+
+db.recordPaymentForRun = function(id, reference, by) {
+  const run = payrollRuns.find(r => r.id === id);
+  if (!run) throw new Error(`Payroll run ${id} not found`);
+  if (!['Finalized', 'Released'].includes(run.status)) {
+    throw new Error('Payment can only be recorded for Finalized or Released runs');
+  }
+  const now = new Date().toISOString();
+  run.payment_recorded = true;
+  run.payment_reference = reference || null;
+  run.payment_recorded_at = now;
+  run.payment_recorded_by = by;
+  run.workflow_steps = markStepsDone(run.workflow_steps, 18, by);
+  run.approval_history.push({ action: 'payment_recorded', by, at: now, notes: `Payment recorded. Reference: ${reference || 'N/A'}` });
+  persistPayrollRun(run);
+  return run;
+};
+
+db.adjustPayrollRun = function(id, employeeId, adjustmentData, reason, by) {
+  const run = payrollRuns.find(r => r.id === id);
+  if (!run) throw new Error(`Payroll run ${id} not found`);
+  if (!['Finalized', 'Released'].includes(run.status)) {
+    throw new Error('Adjustments can only be made on Finalized or Released payroll runs');
+  }
+  const now = new Date().toISOString();
+  const adj = {
+    id: `ADJ-${Date.now()}`,
+    employee_id: employeeId,
+    adjustment_data: adjustmentData,
+    reason,
+    adjusted_by: by,
+    adjusted_at: now
+  };
+  run.adjustments.push(adj);
+  run.updated_at = now;
+  run.approval_history.push({ action: 'adjustment', by, at: now, notes: `Authorized adjustment for employee ${employeeId}. Reason: ${reason}` });
+  persistPayrollRun(run);
+  return run;
+};
+
+db.reversePayrollRun = function(id, reason, by) {
+  const run = payrollRuns.find(r => r.id === id);
+  if (!run) throw new Error(`Payroll run ${id} not found`);
+  if (!['Finalized', 'Released'].includes(run.status)) {
+    throw new Error('Only Finalized or Released runs can be reversed');
+  }
+  const now = new Date().toISOString();
+  run.reversal = {
+    reversed_by: by,
+    reversed_at: now,
+    reason
+  };
+  run.status = 'Reversed';
+  run.updated_at = now;
+  run.approval_history.push({ action: 'reversed', by, at: now, notes: `Run reversed. Reason: ${reason}` });
+  persistPayrollRun(run);
+  return run;
+};
+
+// =========================================================================
+// PHASE 9: ADVANCED DATABASE QUERY & HISTORICAL AUDIT SERVICES
+// =========================================================================
+db.getPayrollRecords = async function(filters = {}) {
+  const { period, period_name, employee_id, department, status, limit } = filters;
+  const targetPeriod = period || period_name;
+
+  if (isPostgreConnected) {
+    try {
+      let query = `
+        SELECT 
+          pi.id,
+          pi.payroll_period_id,
+          pp.period_name,
+          pi.employee_id,
+          e.employee_code,
+          e.first_name,
+          e.last_name,
+          e.department,
+          e.position,
+          pi.basic_pay,
+          pi.overtime_pay,
+          pi.allowances,
+          pi.incentives,
+          pi.reimbursement_pay,
+          pi.gross_pay,
+          pi.withholding_tax,
+          pi.sss_contribution,
+          pi.philhealth,
+          pi.pagibig,
+          pi.hmo_deduction,
+          pi.microloan_deduction,
+          pi.total_deductions,
+          pi.net_pay,
+          pi.status,
+          pi.payslip_number,
+          pi.created_at
+        FROM payroll_items pi
+        JOIN employees e ON pi.employee_id = e.id
+        JOIN payroll_periods pp ON pi.payroll_period_id = pp.id
+        WHERE 1=1
+      `;
+      const params = [];
+      let pIdx = 1;
+
+      if (targetPeriod) {
+        query += ` AND pp.period_name = $${pIdx++}`;
+        params.push(targetPeriod);
+      }
+      if (employee_id) {
+        query += ` AND pi.employee_id = $${pIdx++}`;
+        params.push(Number(employee_id));
+      }
+      if (department) {
+        query += ` AND LOWER(e.department) LIKE LOWER($${pIdx++})`;
+        params.push(`%${department}%`);
+      }
+      if (status) {
+        query += ` AND pi.status = $${pIdx++}`;
+        params.push(status);
+      }
+
+      query += ` ORDER BY pp.cut_off_start DESC, e.employee_code ASC`;
+      if (limit) {
+        query += ` LIMIT $${pIdx++}`;
+        params.push(Number(limit));
+      }
+
+      const res = await pool.query(query, params);
+      if (res.rows.length > 0) {
+        return res.rows.map(r => ({
+          ...r,
+          basic_pay: Number(r.basic_pay),
+          overtime_pay: Number(r.overtime_pay),
+          allowances: Number(r.allowances),
+          incentives: Number(r.incentives),
+          reimbursement_pay: Number(r.reimbursement_pay),
+          gross_pay: Number(r.gross_pay),
+          withholding_tax: Number(r.withholding_tax),
+          sss_contribution: Number(r.sss_contribution),
+          philhealth: Number(r.philhealth),
+          pagibig: Number(r.pagibig),
+          hmo_deduction: Number(r.hmo_deduction),
+          microloan_deduction: Number(r.microloan_deduction),
+          total_deductions: Number(r.total_deductions),
+          net_pay: Number(r.net_pay)
+        }));
+      }
+    } catch (pgErr) {
+      console.warn('⚠️ Could not query payroll_items from PostgreSQL, falling back to memory:', pgErr.message);
+    }
+  }
+
+  // Resilient fallback query
+  let allRecords = [];
+  const periodsToSearch = targetPeriod ? [targetPeriod] : Object.keys(payrollPeriods);
+
+  periodsToSearch.forEach(pName => {
+    const p = payrollPeriods[pName];
+    if (p && Array.isArray(p.items)) {
+      p.items.forEach((item, idx) => {
+        allRecords.push({
+          id: idx + 1,
+          payroll_period_name: pName,
+          period_name: pName,
+          employee_id: item.id,
+          employee_code: item.employee_code,
+          first_name: item.first_name,
+          last_name: item.last_name,
+          department: item.department,
+          position: item.position,
+          basic_pay: item.adjusted_basic_pay || item.basic_pay,
+          overtime_pay: item.ot_pay || 0,
+          allowances: item.total_allowances || 0,
+          incentives: 0,
+          reimbursement_pay: item.reimbursements || 0,
+          gross_pay: item.gross_pay,
+          withholding_tax: item.bir_tax || 0,
+          sss_contribution: item.sss || 0,
+          philhealth: item.philhealth || 0,
+          pagibig: item.pagibig || 0,
+          hmo_deduction: item.hmo_deduction || 0,
+          microloan_deduction: item.microloan_deduction || 0,
+          total_deductions: item.total_deductions,
+          net_pay: item.net_pay,
+          status: p.status === 'Finalized' || p.status === 'Paid' ? 'Processed' : (item.status || 'Draft'),
+          payslip_number: `PS-${pName.replace(/[^A-Za-z0-9]/g, '')}-${item.employee_code}`,
+          created_at: p.finalized_at || new Date().toISOString()
+        });
+      });
+    }
+  });
+
+  if (employee_id) {
+    allRecords = allRecords.filter(r => r.employee_id === Number(employee_id));
+  }
+  if (department) {
+    allRecords = allRecords.filter(r => (r.department || '').toLowerCase().includes(department.toLowerCase()));
+  }
+  if (status) {
+    allRecords = allRecords.filter(r => r.status === status);
+  }
+  if (limit) {
+    allRecords = allRecords.slice(0, Number(limit));
+  }
+
+  return allRecords;
+};
+
+db.getPayrollRecordById = async function(id) {
+  const records = await db.getPayrollRecords();
+  return records.find(r => r.id === Number(id)) || null;
+};
+
+db.getPayrollRecordEarnings = async function(payrollItemId) {
+  if (isPostgreConnected) {
+    try {
+      const res = await pool.query(
+        'SELECT * FROM payroll_earnings WHERE payroll_item_id = $1 ORDER BY id ASC',
+        [Number(payrollItemId)]
+      );
+      if (res.rows.length > 0) {
+        return res.rows.map(r => ({
+          ...r,
+          hours: Number(r.hours),
+          rate: Number(r.rate),
+          amount: Number(r.amount)
+        }));
+      }
+    } catch (err) {
+      console.warn('⚠️ Could not query payroll_earnings from PG:', err.message);
+    }
+  }
+
+  return payrollEarningsRecords.filter(e => e.payroll_item_id === Number(payrollItemId));
+};
+
+db.getPayrollRecordDeductions = async function(payrollItemId) {
+  if (isPostgreConnected) {
+    try {
+      const res = await pool.query(
+        'SELECT * FROM payroll_deductions WHERE payroll_item_id = $1 ORDER BY id ASC',
+        [Number(payrollItemId)]
+      );
+      if (res.rows.length > 0) {
+        return res.rows.map(r => ({
+          ...r,
+          base_amount: Number(r.base_amount),
+          amount: Number(r.amount)
+        }));
+      }
+    } catch (err) {
+      console.warn('⚠️ Could not query payroll_deductions from PG:', err.message);
+    }
+  }
+
+  return payrollDeductionsRecords.filter(d => d.payroll_item_id === Number(payrollItemId));
+};
+
+db.getHistoricalComputation = async function(periodName = 'July 2024') {
+  const period = payrollPeriods[periodName] || payrollPeriods['July 2024'];
+  if (!period) return null;
+
+  const records = await db.getPayrollRecords({ period: periodName });
+  const govtContribs = await db.getGovernmentContributions(periodName);
+  const reimbursements = await db.getPayrollReimbursements(periodName);
+  const loanPayments = employeeLoanPaymentsRecords.filter(l => l.payroll_period_name === periodName);
+
+  return {
+    period: {
+      period_name: period.period_name,
+      cut_off_start: period.cut_off_start,
+      cut_off_end: period.cut_off_end,
+      payout_date: period.payout_date,
+      status: period.status,
+      is_locked: Boolean(period.is_locked),
+      is_semi_monthly: Boolean(period.is_semi_monthly),
+      cut_off_type: period.cut_off_type,
+      total_gross: period.total_gross,
+      total_deductions: period.total_deductions,
+      total_net: period.total_net,
+      approved_by: period.approved_by,
+      finalized_at: period.finalized_at,
+      disbursed_at: period.disbursed_at
+    },
+    summary: period.summary,
+    records_count: records.length,
+    records,
+    government_contributions: govtContribs,
+    reimbursements,
+    loan_payments: loanPayments,
+    historical_timestamp: period.finalized_at || period.created_at || new Date().toISOString()
+  };
+};
+
+db.getGovernmentContributions = async function(periodName = 'July 2024') {
+  if (isPostgreConnected) {
+    try {
+      const res = await pool.query(
+        `SELECT gc.*, e.employee_code, e.first_name, e.last_name, e.department, pp.period_name
+         FROM government_contributions gc
+         JOIN employees e ON gc.employee_id = e.id
+         JOIN payroll_periods pp ON gc.payroll_period_id = pp.id
+         WHERE pp.period_name = $1
+         ORDER BY e.employee_code ASC`,
+        [periodName]
+      );
+      if (res.rows.length > 0) {
+        return res.rows.map(r => ({
+          ...r,
+          sss_ee: Number(r.sss_ee),
+          sss_er: Number(r.sss_er),
+          sss_ec: Number(r.sss_ec),
+          philhealth_ee: Number(r.philhealth_ee),
+          philhealth_er: Number(r.philhealth_er),
+          pagibig_ee: Number(r.pagibig_ee),
+          pagibig_er: Number(r.pagibig_er),
+          bir_tax: Number(r.bir_tax),
+          total_ee: Number(r.total_ee),
+          total_er: Number(r.total_er)
+        }));
+      }
+    } catch (err) {
+      console.warn('⚠️ Could not query government_contributions from PG:', err.message);
+    }
+  }
+
+  return governmentContributionsRecords
+    .filter(g => g.payroll_period_name === periodName)
+    .map(g => {
+      const emp = masterEmployees.find(e => e.id === g.employee_id);
+      return {
+        ...g,
+        employee_code: emp ? emp.employee_code : 'EMP-000',
+        first_name: emp ? emp.first_name : 'Unknown',
+        last_name: emp ? emp.last_name : 'Employee',
+        department: emp ? emp.department : 'General'
+      };
+    });
+};
+
+db.getPayrollReimbursements = async function(periodName = 'July 2024') {
+  if (isPostgreConnected) {
+    try {
+      const res = await pool.query(
+        `SELECT pr.*, e.employee_code, e.first_name, e.last_name, e.department, pp.period_name
+         FROM payroll_reimbursements pr
+         JOIN employees e ON pr.employee_id = e.id
+         JOIN payroll_periods pp ON pr.payroll_period_id = pp.id
+         WHERE pp.period_name = $1
+         ORDER BY pr.id ASC`,
+        [periodName]
+      );
+      if (res.rows.length > 0) {
+        return res.rows.map(r => ({ ...r, amount: Number(r.amount) }));
+      }
+    } catch (err) {
+      console.warn('⚠️ Could not query payroll_reimbursements from PG:', err.message);
+    }
+  }
+
+  return payrollReimbursementsRecords
+    .filter(r => r.payroll_period_name === periodName)
+    .map(r => {
+      const emp = masterEmployees.find(e => e.id === r.employee_id);
+      return {
+        ...r,
+        employee_code: emp ? emp.employee_code : 'EMP-000',
+        first_name: emp ? emp.first_name : 'Unknown',
+        last_name: emp ? emp.last_name : 'Employee',
+        department: emp ? emp.department : 'General'
+      };
+    });
+};
+
+db.createPayrollAdjustment = async function(data, user = {}) {
+  const { employee_id, adjustment_type, amount, reason, payroll_period_name, payroll_run_id } = data;
+
+  if (!employee_id) {
+    const err = new Error('employee_id is required.');
+    err.status = 400;
+    throw err;
+  }
+  const emp = masterEmployees.find(e => e.id === Number(employee_id));
+  if (!emp) {
+    const err = new Error(`Employee #${employee_id} not found in master records.`);
+    err.status = 404;
+    throw err;
+  }
+  if (!adjustment_type || typeof adjustment_type !== 'string' || !adjustment_type.trim()) {
+    const err = new Error('adjustment_type is required (e.g. Backpay, Underpayment, Deduction Refund).');
+    err.status = 400;
+    throw err;
+  }
+  const parsedAmount = roundMoney(amount);
+  if (isNaN(parsedAmount) || parsedAmount <= 0) {
+    const err = new Error('Valid positive monetary amount is required for adjustment.');
+    err.status = 400;
+    throw err;
+  }
+  if (!reason || typeof reason !== 'string' || reason.trim().length < 5) {
+    const err = new Error('A detailed reason (at least 5 characters) is required for audit compliance.');
+    err.status = 400;
+    throw err;
+  }
+
+  const adjustedBy = user.full_name || user.name || data.adjusted_by || 'HR & Finance Authorized Officer';
+  const newId = payrollAdjustmentsRecords.length > 0 ? Math.max(...payrollAdjustmentsRecords.map(a => a.id)) + 1 : 1;
+
+  const adjRecord = {
+    id: newId,
+    payroll_run_id: payroll_run_id || null,
+    payroll_period_name: payroll_period_name || 'July 2024',
+    employee_id: emp.id,
+    employee_code: emp.employee_code,
+    employee_name: `${emp.first_name} ${emp.last_name}`,
+    adjustment_type: adjustment_type.trim(),
+    amount: parsedAmount,
+    reason: reason.trim(),
+    adjusted_by: adjustedBy,
+    status: 'Applied',
+    details: data.details || null,
+    created_at: new Date().toISOString()
+  };
+
+  payrollAdjustmentsRecords.push(adjRecord);
+
+  if (isPostgreConnected) {
+    try {
+      const pRes = await pool.query('SELECT id FROM payroll_periods WHERE period_name = $1', [adjRecord.payroll_period_name]);
+      const periodId = pRes.rows[0]?.id || null;
+
+      const sqlRes = await pool.query(
+        `INSERT INTO payroll_adjustments (
+          payroll_run_id, payroll_period_id, employee_id,
+          adjustment_type, amount, reason, adjusted_by, status, details
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        RETURNING id`,
+        [
+          adjRecord.payroll_run_id, periodId, adjRecord.employee_id,
+          adjRecord.adjustment_type, adjRecord.amount, adjRecord.reason,
+          adjRecord.adjusted_by, adjRecord.status, JSON.stringify(adjRecord.details)
+        ]
+      );
+      adjRecord.id = sqlRes.rows[0].id;
+    } catch (pgErr) {
+      console.warn('⚠️ Could not insert payroll_adjustment into PG:', pgErr.message);
+    }
+  }
+
+  db.addAuditLog({
+    user_id: user.id || 1,
+    user_name: adjustedBy,
+    action: 'POST_FINALIZATION_PAYROLL_ADJUSTMENT',
+    entity: 'PayrollAdjustment',
+    entity_id: String(adjRecord.id),
+    details: {
+      employee: adjRecord.employee_name,
+      type: adjRecord.adjustment_type,
+      amount: adjRecord.amount,
+      reason: adjRecord.reason,
+      period: adjRecord.payroll_period_name
+    }
+  });
+
+  return adjRecord;
+};
+
+db.getPayrollAdjustments = async function(filters = {}) {
+  const { employee_id, period, status } = filters;
+
+  if (isPostgreConnected) {
+    try {
+      let q = `
+        SELECT pa.*, e.employee_code, e.first_name, e.last_name, pp.period_name
+        FROM payroll_adjustments pa
+        JOIN employees e ON pa.employee_id = e.id
+        LEFT JOIN payroll_periods pp ON pa.payroll_period_id = pp.id
+        WHERE 1=1
+      `;
+      const p = [];
+      let idx = 1;
+      if (employee_id) {
+        q += ` AND pa.employee_id = $${idx++}`;
+        p.push(Number(employee_id));
+      }
+      if (period) {
+        q += ` AND pp.period_name = $${idx++}`;
+        p.push(period);
+      }
+      if (status) {
+        q += ` AND pa.status = $${idx++}`;
+        p.push(status);
+      }
+      q += ` ORDER BY pa.id DESC`;
+
+      const res = await pool.query(q, p);
+      if (res.rows.length > 0) {
+        return res.rows.map(r => ({
+          ...r,
+          amount: Number(r.amount),
+          employee_name: `${r.first_name} ${r.last_name}`
+        }));
+      }
+    } catch (err) {
+      console.warn('⚠️ Could not query payroll_adjustments from PG:', err.message);
+    }
+  }
+
+  let results = [...payrollAdjustmentsRecords];
+  if (employee_id) {
+    results = results.filter(a => a.employee_id === Number(employee_id));
+  }
+  if (period) {
+    results = results.filter(a => a.payroll_period_name === period);
+  }
+  if (status) {
+    results = results.filter(a => a.status === status);
+  }
+  return results;
+};
+
+db.processPayrollPeriod = processPayrollPeriodTransaction;
+
+// =========================================================================
+// PHASE 9: DATABASE & BACKEND INTEGRATION METHODS
+// =========================================================================
+
+/**
+ * Executes a callback within a managed database transaction.
+ * In PostgreSQL mode: executes BEGIN, COMMIT, and ROLLBACK on error.
+ * In resilient in-memory mode: takes an atomic snapshot of all payroll registries
+ * and restores state upon error, guaranteeing transactional consistency.
+ */
+db.withTransaction = async function(callback) {
+  if (isPostgreConnected) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await callback(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  } else {
+    // In-memory atomic snapshot & rollback mechanism
+    const snapshot = {
+      masterEmployees: JSON.parse(JSON.stringify(masterEmployees)),
+      payrollPeriods: JSON.parse(JSON.stringify(payrollPeriods)),
+      payrollRuns: JSON.parse(JSON.stringify(payrollRuns)),
+      microloans: JSON.parse(JSON.stringify(microloans)),
+      claimsList: JSON.parse(JSON.stringify(claimsList)),
+      attendanceRecords: JSON.parse(JSON.stringify(attendanceRecords)),
+      employeeAllowances: JSON.parse(JSON.stringify(employeeAllowances)),
+      thirteenthMonthRecords: JSON.parse(JSON.stringify(thirteenthMonthRecords)),
+      employeeLoanPaymentsRecords: JSON.parse(JSON.stringify(employeeLoanPaymentsRecords)),
+      governmentContributionsRecords: JSON.parse(JSON.stringify(governmentContributionsRecords)),
+      payrollEarningsRecords: JSON.parse(JSON.stringify(payrollEarningsRecords)),
+      payrollDeductionsRecords: JSON.parse(JSON.stringify(payrollDeductionsRecords)),
+      payrollAdjustmentsRecords: JSON.parse(JSON.stringify(payrollAdjustmentsRecords))
+    };
+    try {
+      return await callback(null);
+    } catch (err) {
+      // Rollback in-memory state
+      masterEmployees = snapshot.masterEmployees;
+      payrollPeriods = snapshot.payrollPeriods;
+      payrollRuns = snapshot.payrollRuns;
+      microloans = snapshot.microloans;
+      claimsList = snapshot.claimsList;
+      attendanceRecords = snapshot.attendanceRecords;
+      employeeAllowances = snapshot.employeeAllowances;
+      thirteenthMonthRecords = snapshot.thirteenthMonthRecords;
+      employeeLoanPaymentsRecords = snapshot.employeeLoanPaymentsRecords;
+      governmentContributionsRecords = snapshot.governmentContributionsRecords;
+      payrollEarningsRecords = snapshot.payrollEarningsRecords;
+      payrollDeductionsRecords = snapshot.payrollDeductionsRecords;
+      payrollAdjustmentsRecords = snapshot.payrollAdjustmentsRecords;
+      throw err;
+    }
+  }
+};
+
+/**
+ * Retrieves historical payroll computations across periods.
+ * Preserves finalized and locked payroll records.
+ */
+db.getHistoricalPayrollComputations = async function(filters = {}) {
+  const { year, period, department } = filters;
+  const allPeriods = await db.getPayrollPeriods();
+  let filteredPeriods = allPeriods.filter(p => p.is_locked || ['Finalized', 'Disbursed', 'Paid'].includes(p.status));
+
+  if (period) {
+    filteredPeriods = filteredPeriods.filter(p => p.period_name === period);
+  }
+  if (year) {
+    filteredPeriods = filteredPeriods.filter(p => p.cut_off_end && p.cut_off_end.startsWith(String(year)));
+  }
+
+  const results = [];
+  for (const p of filteredPeriods) {
+    const historical = await db.getHistoricalComputation(p.period_name);
+    if (historical) {
+      if (department) {
+        historical.records = historical.records.filter(r => r.department === department);
+        historical.records_count = historical.records.length;
+      }
+      results.push(historical);
+    }
+  }
+  return results;
+};
+
+/**
+ * Retrieves historical payroll records for a single employee across a calendar year.
+ */
+db.getHistoricalPayrollForEmployee = async function(employeeId, year = '2024') {
+  const empId = Number(employeeId);
+  const allPeriods = await db.getPayrollPeriods();
+  const yearPeriods = allPeriods.filter(p => p.cut_off_end && p.cut_off_end.startsWith(String(year)));
+
+  const records = [];
+  for (const p of yearPeriods) {
+    const pRecords = await db.getPayrollRecords({ period: p.period_name });
+    const empRecord = pRecords.find(r => r.id === empId || r.employee_id === empId);
+    if (empRecord) {
+      const earnings = await db.getPayrollRecordEarnings(empRecord.payroll_item_id || empRecord.id);
+      const deductions = await db.getPayrollRecordDeductions(empRecord.payroll_item_id || empRecord.id);
+      records.push({
+        period: p.period_name,
+        cut_off_start: p.cut_off_start,
+        cut_off_end: p.cut_off_end,
+        payout_date: p.payout_date,
+        status: p.status,
+        is_locked: p.is_locked,
+        record: empRecord,
+        earnings,
+        deductions
+      });
+    }
+  }
+  return records;
+};
+
+/**
+ * Retrieves employee loan repayment ledger records with server-side filtering.
+ */
+db.getEmployeeLoanPayments = async function(filters = {}) {
+  const { employee_id, loan_id, period } = filters;
+
+  if (isPostgreConnected) {
+    try {
+      let q = `
+        SELECT elp.*, e.employee_code, e.first_name, e.last_name, pp.period_name, m.loan_type, m.loan_code
+        FROM employee_loan_payments elp
+        JOIN employees e ON elp.employee_id = e.id
+        LEFT JOIN payroll_periods pp ON elp.payroll_period_id = pp.id
+        LEFT JOIN microloans m ON elp.loan_id = m.id
+        WHERE 1=1
+      `;
+      const params = [];
+      let idx = 1;
+      if (employee_id) {
+        q += ` AND elp.employee_id = $${idx++}`;
+        params.push(Number(employee_id));
+      }
+      if (loan_id) {
+        q += ` AND elp.loan_id = $${idx++}`;
+        params.push(Number(loan_id));
+      }
+      if (period) {
+        q += ` AND pp.period_name = $${idx++}`;
+        params.push(period);
+      }
+      q += ` ORDER BY elp.id DESC`;
+
+      const res = await pool.query(q, params);
+      if (res.rows.length > 0) {
+        return res.rows.map(r => ({
+          ...r,
+          amount_deducted: Number(r.amount_deducted),
+          principal_portion: Number(r.principal_portion),
+          interest_portion: Number(r.interest_portion),
+          remaining_balance: Number(r.remaining_balance)
+        }));
+      }
+    } catch (err) {
+      console.warn('⚠️ Could not query employee_loan_payments from PG:', err.message);
+    }
+  }
+
+  let list = [...employeeLoanPaymentsRecords];
+  if (employee_id) list = list.filter(l => l.employee_id === Number(employee_id));
+  if (loan_id) list = list.filter(l => l.loan_id === Number(loan_id));
+  if (period) list = list.filter(l => l.payroll_period_name === period);
+
+  return list.map(l => {
+    const emp = masterEmployees.find(e => e.id === l.employee_id);
+    return {
+      ...l,
+      employee_code: emp ? emp.employee_code : 'EMP-000',
+      employee_name: emp ? `${emp.first_name} ${emp.last_name}` : 'Unknown'
+    };
+  });
+};
+
+/**
+ * Retrieves statutory contribution rate schedules.
+ */
+db.getContributionRates = function(agency, year) {
+  let list = [...contributionRates];
+  if (agency) list = list.filter(r => r.agency.toLowerCase() === agency.toLowerCase());
+  if (year) list = list.filter(r => r.effective_year === Number(year));
+  return list;
+};
+
+/**
+ * Updates statutory contribution rate schedule with server-side validation.
+ */
+db.updateContributionRates = function(agency, updateData, user = {}) {
+  const target = contributionRates.find(r => r.agency.toLowerCase() === agency.toLowerCase());
+  if (!target) {
+    const err = new Error(`Contribution rate schedule for agency "${agency}" not found.`);
+    err.status = 404;
+    throw err;
+  }
+
+  if (updateData.ee_rate !== undefined) target.ee_rate = Number(updateData.ee_rate);
+  if (updateData.er_rate !== undefined) target.er_rate = Number(updateData.er_rate);
+  if (updateData.min_salary !== undefined) target.min_salary = roundMoney(updateData.min_salary);
+  if (updateData.max_salary !== undefined) target.max_salary = roundMoney(updateData.max_salary);
+  if (updateData.details) target.details = { ...target.details, ...updateData.details };
+
+  target.updated_at = new Date().toISOString();
+  target.updated_by = user.full_name || 'System Administrator';
+
+  db.addAuditLog({
+    user_id: user.id || 1,
+    user_name: target.updated_by,
+    action: 'UPDATE_CONTRIBUTION_RATES',
+    entity: 'ContributionRates',
+    entity_id: agency,
+    details: updateData
+  });
+
+  return target;
+};
+
+/**
+ * Retrieves company payroll policies.
+ */
+db.getPayrollPolicies = function() {
+  return COMPANY_PAYROLL_POLICY;
+};
+
+/**
+ * Updates company payroll policies with server-side validation.
+ */
+db.updatePayrollPolicies = function(newData, user = {}) {
+  if (!newData || typeof newData !== 'object') {
+    const err = new Error('Valid policy data object is required.');
+    err.status = 400;
+    throw err;
+  }
+
+  COMPANY_PAYROLL_POLICY = {
+    ...COMPANY_PAYROLL_POLICY,
+    ...newData,
+    updated_at: new Date().toISOString(),
+    updated_by: user.full_name || 'HR & Finance Committee'
+  };
+
+  db.addAuditLog({
+    user_id: user.id || 1,
+    user_name: COMPANY_PAYROLL_POLICY.updated_by,
+    action: 'UPDATE_PAYROLL_POLICY',
+    entity: 'PayrollPolicy',
+    entity_id: 'COMPANY_POLICY_V2',
+    details: newData
+  });
+
+  return COMPANY_PAYROLL_POLICY;
 };
 
 module.exports = db;

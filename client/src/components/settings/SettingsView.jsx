@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { hasPermission } from '../../utils/rbac';
 import { api } from '../../services/api';
 import { ACCENT } from '../../theme';
 import { 
@@ -18,9 +19,12 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
-  Sliders
+  Sliders,
+  FileText,
+  Info
 } from 'lucide-react';
 import { usePrivacy } from '../../context/PrivacyContext';
+import CompanyPayrollPolicyModal from '../payroll/CompanyPayrollPolicyModal';
 
 const ACCENT_PRESETS = [
   { name: 'Royal Blue (Default)', hex: '#2E6BE6', bg: 'bg-[#2E6BE6]' },
@@ -256,11 +260,16 @@ export default function SettingsView() {
     setTimeout(() => setNotifSavedFeedback(false), 2000);
   };
 
+  const [showPolicyModal, setShowPolicyModal] = useState(false);
+  // Phase 10: use fine-grained permission check (admin + officer can manage payroll policies)
+  const isAdmin = hasPermission(user?.role, 'MANAGE_PAYROLL_POLICIES');
+
   const tabs = [
     { id: 'profile', label: 'Profile Information', icon: User },
     { id: 'security', label: 'Account & Password', icon: Lock },
     { id: 'ui_config', label: 'UI & Theme Preferences', icon: Palette },
-    { id: 'notifications', label: 'Notification Settings', icon: Bell }
+    { id: 'notifications', label: 'Notification Settings', icon: Bell },
+    ...(isAdmin ? [{ id: 'payroll_policy', label: 'Payroll Policy', icon: FileText }] : [])
   ];
 
   const initials = user?.initials || (user?.full_name ? user.full_name.split(' ').map(n => n[0]).join('').slice(0, 2) : 'LG');
@@ -856,6 +865,60 @@ export default function SettingsView() {
           </div>
         </div>
       )}
+
+      {/* Tab 5: Payroll Policy (Admin / Director only) */}
+      {activeTab === 'payroll_policy' && isAdmin && (
+        <div className="bg-white rounded-[14px] border border-[#E4E8F0] p-6 shadow-xs space-y-6 animate-module-fade">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Company Payroll Policy Configuration</h2>
+              <p className="text-xs text-slate-400">Configure payroll computation rules, government contributions, overtime, holiday pay, and cut-off dates. All changes are version-stamped with an audit trail.</p>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 flex items-start gap-3 text-xs text-blue-900">
+            <Info className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">Admin Access Required.</span> Changes to payroll policy affect all active payroll periods, government contribution computations, overtime rates, and net pay calculations company-wide. Every change is logged with the modifier's name, effective date, and revision notes.
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+              <div className="text-[11px] font-bold text-slate-500 uppercase">Working Hours</div>
+              <div className="text-sm font-bold text-slate-900">8 hrs / day</div>
+              <div className="text-[11px] text-slate-400">160 hrs / month standard</div>
+            </div>
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+              <div className="text-[11px] font-bold text-slate-500 uppercase">Payroll Frequency</div>
+              <div className="text-sm font-bold text-slate-900">Semi-Monthly</div>
+              <div className="text-[11px] text-slate-400">1st–15th & 16th–end of month</div>
+            </div>
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+              <div className="text-[11px] font-bold text-slate-500 uppercase">OT Rate</div>
+              <div className="text-sm font-bold text-slate-900">125% Regular OT</div>
+              <div className="text-[11px] text-slate-400">Rest day OT: 130%, Holiday OT: 200%</div>
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              onClick={() => setShowPolicyModal(true)}
+              className="px-5 py-2.5 rounded-xl bg-[#2E6BE6] hover:bg-blue-700 text-white font-bold text-xs shadow-md flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <FileText className="w-4 h-4" />
+              Open Full Policy Configuration
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Payroll Policy Modal */}
+      <CompanyPayrollPolicyModal
+        isOpen={showPolicyModal}
+        onClose={() => setShowPolicyModal(false)}
+        user={user}
+      />
     </div>
   );
 }

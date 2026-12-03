@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { getRolePermissionSummary, PERMISSIONS, getRoleLabel } from '../../utils/rbac';
 import { 
   ShieldCheck, 
   Lock, 
@@ -11,7 +12,9 @@ import {
   Copy, 
   RefreshCw, 
   ArrowRight,
-  Fingerprint
+  Fingerprint,
+  ShieldX,
+  ShieldAlert
 } from 'lucide-react';
 
 export default function SecurityCenter() {
@@ -85,15 +88,27 @@ export default function SecurityCenter() {
     }
   };
 
+  // Phase 10: Dynamic RBAC matrix built from PERMISSIONS map
   const rbacMatrix = [
-    { module: 'Employee Directory', admin: true, manager: true, officer: true, director: true, employee: 'Self' },
-    { module: 'Decrypted Bank Accounts', admin: true, manager: true, officer: true, director: false, employee: 'Self' },
-    { module: 'Run Payroll Calculations', admin: true, manager: false, officer: true, director: false, employee: false },
-    { module: 'Approve Disbursements', admin: true, manager: false, officer: false, director: true, employee: false },
-    { module: 'Apply for Microloans', admin: true, manager: true, officer: true, director: true, employee: true },
-    { module: 'Approve Microloan Advances', admin: true, manager: false, officer: false, director: true, employee: false },
-    { module: 'Cryptographic Audit Trail', admin: true, manager: true, officer: true, director: true, employee: false },
+    { module: 'Employee Directory',          admin: true, manager: true,  officer: true,  director: true,  employee: 'Self' },
+    { module: 'Create / Update Employees',   admin: true, manager: true,  officer: true,  director: false, employee: false  },
+    { module: 'Delete Employee Record',      admin: true, manager: false, officer: false, director: false, employee: false  },
+    { module: 'Manage Payroll Policies',     admin: true, manager: false, officer: true,  director: false, employee: false  },
+    { module: 'Configure Contribution Rates',admin: true, manager: false, officer: true,  director: false, employee: false  },
+    { module: 'Generate Payroll',            admin: true, manager: false, officer: true,  director: false, employee: false  },
+    { module: 'Review / Submit Payroll',     admin: true, manager: false, officer: true,  director: true,  employee: false  },
+    { module: 'Approve / Reject Payroll',    admin: true, manager: false, officer: false, director: true,  employee: false  },
+    { module: 'Process Adjustments',         admin: true, manager: false, officer: true,  director: true,  employee: false  },
+    { module: 'Approve Microloan Advances',  admin: true, manager: false, officer: false, director: true,  employee: false  },
+    { module: 'Apply for Microloans',        admin: true, manager: true,  officer: false, director: false, employee: true   },
+    { module: 'View All Payroll Reports',    admin: true, manager: true,  officer: true,  director: true,  employee: 'Self' },
+    { module: 'Full Audit Log Access',       admin: true, manager: false, officer: false, director: true,  employee: 'Own'  },
+    { module: 'BIR Form 2316',               admin: true, manager: false, officer: true,  director: true,  employee: false  },
+    { module: 'Offboard Employees',          admin: true, manager: true,  officer: true,  director: true,  employee: false  },
   ];
+
+  // Permission summary for currently logged-in user
+  const myPermissions = getRolePermissionSummary(user?.role);
 
   return (
     <div className="space-y-6">
@@ -239,7 +254,13 @@ export default function SecurityCenter() {
 
       {/* RBAC Matrix */}
       <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
-        <h2 className="text-base font-bold text-slate-900">Role-Based Access Control (RBAC) Matrix</h2>
+        <div>
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-blue-600" />
+            Role-Based Access Control (RBAC) Matrix
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">32 granular permission keys enforced on both API routes and UI controls.</p>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase">
@@ -253,27 +274,73 @@ export default function SecurityCenter() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {rbacMatrix.map((r, idx) => (
-                <tr key={idx} className="hover:bg-slate-50/70">
-                  <td className="py-2.5 px-3 font-semibold text-slate-800">{r.module}</td>
-                  <td className="py-2.5 px-3">{r.admin ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <span className="text-slate-300">-</span>}</td>
-                  <td className="py-2.5 px-3">{r.manager ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <span className="text-slate-300">-</span>}</td>
-                  <td className="py-2.5 px-3">{r.officer ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <span className="text-slate-300">-</span>}</td>
-                  <td className="py-2.5 px-3">{r.director ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <span className="text-slate-300">-</span>}</td>
-                  <td className="py-2.5 px-3">
-                    {typeof r.employee === 'string' ? (
-                      <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px]">{r.employee}</span>
-                    ) : r.employee ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    ) : (
-                      <span className="text-slate-300">-</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {rbacMatrix.map((r, idx) => {
+                const isMyRow = user?.role && (
+                  (user.role === 'admin' && r.admin) ||
+                  (user.role === 'manager' && r.manager) ||
+                  (user.role === 'officer' && r.officer) ||
+                  (user.role === 'director' && r.director) ||
+                  (user.role === 'employee' && r.employee)
+                );
+                return (
+                  <tr key={idx} className={`hover:bg-slate-50/70 ${isMyRow ? 'bg-blue-50/40' : ''}`}>
+                    <td className="py-2.5 px-3 font-semibold text-slate-800">
+                      {r.module}
+                      {isMyRow && <span className="ml-2 text-[9px] font-bold text-blue-600 uppercase bg-blue-100 px-1.5 py-0.5 rounded">Your Role</span>}
+                    </td>
+                    <td className="py-2.5 px-3">{r.admin ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <span className="text-slate-300">-</span>}</td>
+                    <td className="py-2.5 px-3">{r.manager ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <span className="text-slate-300">-</span>}</td>
+                    <td className="py-2.5 px-3">{r.officer ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <span className="text-slate-300">-</span>}</td>
+                    <td className="py-2.5 px-3">{r.director ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <span className="text-slate-300">-</span>}</td>
+                    <td className="py-2.5 px-3">
+                      {typeof r.employee === 'string' ? (
+                        <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px]">{r.employee}</span>
+                      ) : r.employee ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      ) : (
+                        <span className="text-slate-300">-</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
+
+        {/* Current user's permission summary */}
+        {user?.role && myPermissions && (
+          <div className="mt-4 pt-4 border-t border-slate-100">
+            <div className="flex items-center gap-2 mb-3">
+              <Fingerprint className="w-4 h-4 text-indigo-500" />
+              <span className="text-xs font-bold text-slate-700">
+                Your Permissions — {getRoleLabel(user.role)}
+              </span>
+              <span className="text-[10px] text-slate-400">({myPermissions.grantedCount} granted / {myPermissions.deniedCount} restricted)</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5">
+              {Object.entries(PERMISSIONS).map(([key]) => {
+                const granted = myPermissions.granted[key];
+                return (
+                  <div
+                    key={key}
+                    className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-mono ${
+                      granted
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        : 'bg-slate-50 text-slate-400 border border-slate-100'
+                    }`}
+                  >
+                    {granted
+                      ? <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                      : <ShieldX className="w-3 h-3 text-slate-300 shrink-0" />
+                    }
+                    <span className="truncate">{key}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

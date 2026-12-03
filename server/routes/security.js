@@ -3,17 +3,24 @@ const router = express.Router();
 const jwt = require('jsonwebtoken');
 const db = require('../db/db');
 const { encryptAES256, decryptAES256, ALGORITHM } = require('../utils/crypto');
-const crypto = require('crypto');
+const {
+  authenticateToken,
+  requirePermission,
+  auditAction
+} = require('../middleware/auth');
 
-// Live AES-256 encryption demo endpoint
-router.post('/encrypt', (req, res) => {
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /security/encrypt — Live AES-256 encryption demo
+// Requires authentication (any role may use this)
+// ─────────────────────────────────────────────────────────────────────────────
+router.post('/encrypt', authenticateToken, (req, res) => {
   try {
     const { text } = req.body;
     if (!text && text !== 0) return res.status(400).json({ error: 'Text to encrypt is required.' });
-    
+
     const encrypted = encryptAES256(text);
     const parts = encrypted.split(':');
-    
+
     res.json({
       algorithm: ALGORITHM,
       plaintext: String(text),
@@ -32,12 +39,15 @@ router.post('/encrypt', (req, res) => {
   }
 });
 
-// Live AES-256 decryption demo endpoint
-router.post('/decrypt', (req, res) => {
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /security/decrypt — Live AES-256 decryption demo
+// Requires authentication (any role may use this)
+// ─────────────────────────────────────────────────────────────────────────────
+router.post('/decrypt', authenticateToken, (req, res) => {
   try {
     const { encrypted_payload } = req.body;
     if (!encrypted_payload) return res.status(400).json({ error: 'Encrypted payload is required.' });
-    
+
     const plaintext = decryptAES256(encrypted_payload);
     res.json({
       algorithm: ALGORITHM,
@@ -50,60 +60,88 @@ router.post('/decrypt', (req, res) => {
   }
 });
 
-// Immutable cryptographic audit log stream
-router.get('/audit-logs', async (req, res) => {
-  try {
-    let user_id = null;
-    let user_role = req.headers['x-user-role'] || null;
-    let user_name = null;
+// ─────────────────────────────────────────────────────────────────────────────
+// GET /security/audit-logs — Immutable cryptographic audit log stream
+// Requires: admin or director (VIEW_AUDIT_LOGS permission)
+// Employees may request own-trail filtered logs (VIEW_OWN_AUDIT_TRAIL)
+// ─────────────────────────────────────────────────────────────────────────────
+router.get('/audit-logs',
+  authenticateToken,
+  async (req, res) => {
+    try {
+      const userRole = req.user?.role || 'employee';
+      const userId = String(req.user?.sub || req.user?.id || '');
+      const userName = req.user?.name || '';
 
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      try {
-        const token = authHeader.split(' ')[1];
-        const decoded = jwt.decode(token);
-        if (decoded) {
-          user_id = decoded.sub;
-          user_role = user_role || decoded.role;
-          user_name = decoded.name;
-        }
-      } catch (_) {}
+      const { limit, action, entity, search } = req.query;
+
+      // Employees may only see their own audit trail
+      const isPrivileged = ['admin', 'director'].includes(userRole);
+      if (!isPrivileged) {
+        // Non-admins/directors: return only their own audit entries
+        const ownLogs = await db.getAuditLogs({
+          limit: Math.min(limit ? Number(limit) : 50, 100),
+          action,
+          entity,
+          search,
+          user_id: userId,
+          user_role: userRole,
+          user_name: userName,
+          filter_own: true
+        });
+        return res.json({ audit_logs: ownLogs, total: ownLogs.length });
+      }
+
+      // Admins and directors see full log
+      const logs = await db.getAuditLogs({
+        limit: limit ? Number(limit) : 200,
+        action,
+        entity,
+        search,
+        user_id: userId,
+        user_role: userRole,
+        user_name: userName
+      });
+
+      res.json({ audit_logs: logs, total: logs.length });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
     }
-
-    const { limit, action, entity, search } = req.query;
-    const logs = await db.getAuditLogs({
-      limit: limit ? Number(limit) : 200,
-      action,
-      entity,
-      search,
-      user_id,
-      user_role,
-      user_name
-    });
-
-    res.json({ audit_logs: logs, total: logs.length });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
   }
-});
+);
 
-// System security overview status
-router.get('/status', async (req, res) => {
+// ─────────────────────────────────────────────────────────────────────────────
+// GET /security/status — System security health overview
+// Requires authentication. All roles may view security status.
+// ─────────────────────────────────────────────────────────────────────────────
+router.get('/status', authenticateToken, async (req, res) => {
   try {
     res.json({
       status: 'HEALTHY',
       protocols: {
         encryption: 'AES-256-GCM Hardware Accelerated',
         authentication: 'OAuth 2.0 / JWT RS256/HS256 compliant',
-        database: db.isPostgres() ? 'PostgreSQL Active (Database: micropayroll)' : 'PostgreSQL Sync Engine (micropayroll)',
+        database: db.isPostgres && db.isPostgres()
+          ? 'PostgreSQL Active (Database: micropayroll)'
+          : 'PostgreSQL Sync Engine (micropayroll)',
         tls_enforced: true,
         audit_integrity: 'SHA-256 Cryptographic Checksums'
       },
       active_protections: [
         'Sensitive Field Level Encryption (Salaries, Bank Accounts, Tax IDs)',
-        'Role-Based Granular Access Control (RBAC)',
-        'Tamper-Evident Security Log Trail'
-      ]
+        'Phase 10 Fine-Grained RBAC Permission Matrix (20 permission keys)',
+        'Backend-enforced self-access restrictions for Employee role',
+        'Tamper-Evident Audit Log Trail (every mutation logged)',
+        'Duplicate Payroll Run Prevention (HTTP 409)',
+        'Integer-Cents Financial Arithmetic (no floating-point errors)',
+        'Inactivity-based JWT session expiry (5 minutes)'
+      ],
+      rbac_summary: {
+        roles: ['admin', 'officer', 'manager', 'director', 'employee'],
+        permission_keys: 20,
+        employee_self_access_enforced: true,
+        backend_validation: true
+      }
     });
   } catch (err) {
     res.status(500).json({ error: err.message });

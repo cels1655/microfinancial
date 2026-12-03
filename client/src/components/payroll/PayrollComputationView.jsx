@@ -23,17 +23,32 @@ import {
   Lock,
   ShieldCheck,
   AlertTriangle,
-  CalendarPlus
+  CalendarPlus,
+  Sliders,
+  CreditCard,
+  History,
+  SlidersHorizontal,
+  Database,
+  Download
 } from 'lucide-react';
 import PayslipModal from '../payslips/PayslipModal';
+import BatchPayslipPrintPortal from '../payslips/BatchPayslipPrintPortal';
 import FinalPayModal from '../offboarding/FinalPayModal';
 import PayrollComputationReportModal from './PayrollComputationReportModal';
 import NewPayrollPeriodModal from './NewPayrollPeriodModal';
+import AttendanceBreakdownModal from './AttendanceBreakdownModal';
+import DtrValidationModal from './DtrValidationModal';
+import PayrollQuickViewDashboard from './PayrollQuickViewDashboard';
+import CompanyPayrollPolicyModal from './CompanyPayrollPolicyModal';
+import AllowanceManagerModal from './AllowanceManagerModal';
+import LoanLedgerModal from '../microloans/LoanLedgerModal';
 import { useAuth } from '../../context/AuthContext';
 import { usePrivacy, isPrivacyActive } from '../../context/PrivacyContext';
 import { canPerformAction } from '../../utils/rbac';
 import { api } from '../../services/api';
 import { ACCENT, badgeStyle } from '../../theme';
+import PayrollWorkflowView from './PayrollWorkflowView';
+import PayrollAdjustmentsModal from './PayrollAdjustmentsModal';
 
 
 function formatCurrency(val, rawVal) {
@@ -117,6 +132,77 @@ export default function PayrollComputationView({ searchFilter }) {
   const [toastMessage, setToastMessage] = useState('');
   const [showReport, setShowReport] = useState(false);
   const [localSearch, setLocalSearch] = useState('');
+  const [activeTab, setActiveTab] = useState('quick_view'); // 'quick_view' | 'register'
+  const [viewMode, setViewMode] = useState('computation'); // 'computation' | 'workflow'
+  const [selectedBreakdownEmp, setSelectedBreakdownEmp] = useState(null);
+  const [showDtrPreflightModal, setShowDtrPreflightModal] = useState(false);
+  const [dtrValidationData, setDtrValidationData] = useState(null);
+  const [showPolicyModal, setShowPolicyModal] = useState(false);
+  const [showAllowanceModal, setShowAllowanceModal] = useState(false);
+  const [selectedLoanForLedger, setSelectedLoanForLedger] = useState(null);
+  // Phase 9: Historical snapshot & adjustments
+  const [showAdjustmentsModal, setShowAdjustmentsModal] = useState(false);
+  const [historicalSnapshot, setHistoricalSnapshot] = useState(null);
+  const [historicalLoading, setHistoricalLoading] = useState(false);
+  const [showHistoricalPanel, setShowHistoricalPanel] = useState(false);
+  const [bankFormat, setBankFormat] = useState('generic');
+  const [exportingType, setExportingType] = useState(null);
+  const [batchPayslips, setBatchPayslips] = useState([]);
+
+  const handleExportXlsx = async () => {
+    setExportingType('xlsx');
+    try {
+      const res = await api.exportPayrollXlsx(selectedMonth);
+      showToast(`Exported ${res.filename}`);
+    } catch (err) {
+      showToast(`Export error: ${err.message}`);
+    } finally {
+      setExportingType(null);
+    }
+  };
+
+  const handleExportBankFile = async () => {
+    setExportingType('bank');
+    try {
+      const res = await api.exportBankFile(selectedMonth, bankFormat);
+      showToast(`Exported bank credit file: ${res.filename}`);
+    } catch (err) {
+      showToast(`Bank file error: ${err.message}`);
+    } finally {
+      setExportingType(null);
+    }
+  };
+
+  const handleBatchPayslips = async () => {
+    setExportingType('batch');
+    try {
+      const res = await api.getBatchPayslips(selectedMonth);
+      if (res?.payslips?.length > 0) {
+        setBatchPayslips(res.payslips);
+      } else {
+        showToast(res?.error || 'No payslips available for this period.');
+      }
+    } catch (err) {
+      showToast(`Batch payslip error: ${err.message}`);
+    } finally {
+      setExportingType(null);
+    }
+  };
+
+  // Phase 9: fetch historical snapshot for finalized/paid periods
+  const fetchHistoricalSnapshot = async (periodName) => {
+    setHistoricalLoading(true);
+    setHistoricalSnapshot(null);
+    try {
+      const snap = await api.getHistoricalPayroll(periodName);
+      setHistoricalSnapshot(snap);
+      setShowHistoricalPanel(true);
+    } catch (err) {
+      console.error('Historical snapshot error:', err);
+    } finally {
+      setHistoricalLoading(false);
+    }
+  };
 
   // Helpers for dynamic period dropdown status & today badge
   const getPeriodMeta = (pName) => allPeriods.find(p => p.period_name === pName);
@@ -209,12 +295,16 @@ export default function PayrollComputationView({ searchFilter }) {
   const loadComputation = async (monthToLoad = selectedMonth) => {
     try {
       setLoading(true);
-      const data = await api.getPayrollComputation(monthToLoad);
-      if (data.employees) setEmployees(data.employees);
-      if (data.summary) setSummary(data.summary);
-      if (data.period) {
+      const [data, dtr] = await Promise.all([
+        api.getPayrollComputation(monthToLoad),
+        api.getDtrValidation(monthToLoad)
+      ]);
+      if (data && data.employees) setEmployees(data.employees);
+      if (data && data.summary) setSummary(data.summary);
+      if (dtr && !dtr.error) setDtrValidationData(dtr);
+      if (data && data.period) {
         setPeriod(data.period);
-      } else if (data.summary?.status) {
+      } else if (data?.summary?.status) {
         setPeriod(prev => ({
           ...(prev || {}),
           status: data.summary.status,
@@ -445,7 +535,51 @@ export default function PayrollComputationView({ searchFilter }) {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* View Mode Toggle — Computation vs Workflow */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/80">
+          {[
+            { id: 'computation', label: 'Payroll Computation', icon: <DollarSign className="w-4 h-4" /> },
+            { id: 'workflow',    label: 'Processing Workflow', icon: <ShieldCheck className="w-4 h-4" /> }
+          ].map(tab => {
+            const isActive = viewMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setViewMode(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-all cursor-pointer ${
+                  isActive
+                    ? 'bg-white text-[#2E6BE6] shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {viewMode === 'workflow' && (
+          <button
+            type="button"
+            onClick={() => setViewMode('computation')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 text-slate-700 text-xs font-semibold rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+          >
+            ← Back to Computation
+          </button>
+        )}
+      </div>
+
+      {viewMode === 'workflow' ? (
+        <div className="h-[calc(100vh-195px)] min-h-[580px] rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
+          <PayrollWorkflowView currentUser={user} />
+        </div>
+      ) : (
+        <>
+
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed top-5 right-5 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-3 rounded-2xl shadow-xl border border-slate-700 flex items-center space-x-2 animate-in fade-in slide-in-from-top-3">
@@ -458,7 +592,7 @@ export default function PayrollComputationView({ searchFilter }) {
       {user?.role === 'manager' && (
         <div className="p-3 bg-amber-50/90 border border-amber-200/90 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-amber-900 shadow-sm">
           <div className="flex items-center space-x-2">
-            <span className="font-bold shrink-0">🔒 View-Only Audit Mode:</span>
+            <span className="font-bold shrink-0">View-Only Audit Mode:</span>
             <span>You have audit access to review computed salaries and statutory deductions. Modifying formulas or executing disbursements is restricted to Payroll Officers and Finance Directors.</span>
           </div>
           <span className="text-[10px] uppercase font-bold tracking-wider bg-amber-200/80 text-amber-950 px-2.5 py-0.5 rounded-full shrink-0">
@@ -468,7 +602,7 @@ export default function PayrollComputationView({ searchFilter }) {
       )}
 
       {/* Title & Action Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center space-x-2.5">
             <div className="w-1.5 h-6 bg-[#2E6BE6] rounded-full" />
@@ -476,12 +610,36 @@ export default function PayrollComputationView({ searchFilter }) {
               Payroll Computation
             </h1>
           </div>
-          <p className="text-xs sm:text-sm text-[#64748B] font-normal pl-4 truncate">
+          <p className="text-xs sm:text-sm text-[#64748B] font-normal pl-4">
             Calculate gross pay, statutory deductions, HMO, claims reimbursement & net payout — {selectedMonth}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 flex-nowrap">
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Company Payroll Policy Button */}
+          <button
+            type="button"
+            onClick={() => setShowPolicyModal(true)}
+            className="px-3 py-2 rounded-lg bg-white border border-[#D0D5DD] hover:border-indigo-500 hover:bg-indigo-50/50 text-xs font-semibold text-slate-700 transition-all flex items-center space-x-1.5 shadow-xs cursor-pointer shrink-0 whitespace-nowrap"
+            title="Configure working hours, overtime multipliers, grace periods & cut-off rules"
+          >
+            <Sliders className="w-3.5 h-3.5 text-indigo-600" />
+            <span>Payroll Policy</span>
+          </button>
+
+          {/* Employee Allowances Management Button */}
+          {canPerformAction(user?.role, 'MANAGE_COMPENSATION') && (
+            <button
+              type="button"
+              onClick={() => setShowAllowanceModal(true)}
+              className="px-3 py-2 rounded-lg bg-white border border-[#D0D5DD] hover:border-emerald-500 hover:bg-emerald-50/50 text-xs font-semibold text-slate-700 transition-all flex items-center space-x-1.5 shadow-xs cursor-pointer shrink-0 whitespace-nowrap"
+              title="Manage employee allowance assignments and types"
+            >
+              <DollarSign className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Allowances</span>
+            </button>
+          )}
+
           {/* Enroll Employee Button (Admin, Manager, Officer, Director) */}
           {canPerformAction(user?.role, 'ENROLL_EMPLOYEE') && (
             <button
@@ -584,7 +742,71 @@ export default function PayrollComputationView({ searchFilter }) {
         </div>
       </div>
 
-      {/* Interactive 5-Stage Workflow Stepper & Governance Guidance */}
+      {/* View Switcher: Payroll Quick View Dashboard vs Detailed Register & Lifecycle */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-[#0E1A2D] p-2.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs">
+        <div className="flex items-center space-x-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('quick_view')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 cursor-pointer ${
+              activeTab === 'quick_view'
+                ? 'bg-[#2E6BE6] text-white shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 border border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5" />
+            <span>Payroll Quick View Dashboard</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('register')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 cursor-pointer ${
+              activeTab === 'register'
+                ? 'bg-[#2E6BE6] text-white shadow-sm'
+                : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 border border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Detailed Lifecycle &amp; Register</span>
+          </button>
+        </div>
+
+        {/* DTR Pre-flight Validation Indicator */}
+        {dtrValidationData && (
+          <button
+            type="button"
+            onClick={() => setShowDtrPreflightModal(true)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-2 transition-colors cursor-pointer border ${
+              dtrValidationData.can_process
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 animate-pulse'
+            }`}
+          >
+            {dtrValidationData.can_process ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            )}
+            <span>
+              DTR Status: {dtrValidationData.can_process ? 'All Reconciled' : `${dtrValidationData.incomplete_dtr_count} Flagged (${dtrValidationData.total_missing_punches} Missing)`}
+            </span>
+          </button>
+        )}
+      </div>
+
+      {activeTab === 'quick_view' ? (
+        <PayrollQuickViewDashboard
+          currentMonth={selectedMonth}
+          allPeriods={allPeriods}
+          onPeriodChange={(newMonth) => {
+            setSelectedMonth(newMonth);
+            loadComputation(newMonth);
+          }}
+        />
+      ) : (
+        <>
+          {/* Interactive 5-Stage Workflow Stepper & Governance Guidance */}
       {(() => {
         const currentLifecycle = period?.status || 'Draft';
         const lifecycleOrder = ['Draft', 'For Review', 'Approved', 'Finalized', 'Paid'];
@@ -616,7 +838,7 @@ export default function PayrollComputationView({ searchFilter }) {
                       currentLifecycle === 'For Review' ? 'bg-[#FEF3C7] text-[#B45309]' :
                       'bg-slate-100 text-slate-700'
                     }`}>
-                      {period?.is_locked ? '🔒 ' : ''}Stage {currentIdx + 1} of 5: {currentLifecycle}
+                      {period?.is_locked ? 'Locked · ' : ''}Stage {currentIdx + 1} of 5: {currentLifecycle}
                     </span>
                     {period?.is_semi_monthly && (
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
@@ -849,6 +1071,30 @@ export default function PayrollComputationView({ searchFilter }) {
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   )}
+                  {/* Phase 9: Historical Snapshot button */}
+                  <button
+                    type="button"
+                    onClick={() => fetchHistoricalSnapshot(selectedMonth)}
+                    disabled={historicalLoading}
+                    className="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer border border-slate-200"
+                    title="View immutable historical snapshot of this finalized period"
+                  >
+                    {historicalLoading
+                      ? <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      : <History className="w-3.5 h-3.5" />
+                    }
+                    <span>Historical Snapshot</span>
+                  </button>
+                  {/* Phase 9: Adjustments button */}
+                  <button
+                    type="button"
+                    onClick={() => setShowAdjustmentsModal(true)}
+                    className="px-3.5 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer border border-amber-200"
+                    title="Create or view post-finalization payroll adjustments"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Adjustments</span>
+                  </button>
                 </div>
               </div>
             )}
@@ -880,6 +1126,30 @@ export default function PayrollComputationView({ searchFilter }) {
                     <span>View Next Pay Cycle ({selectedMonth === 'September 1–15, 2026' ? 'Sep 16–30, 2026' : 'Next Cycle'})</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
+                  {/* Phase 9: Historical Snapshot button for Paid periods */}
+                  <button
+                    type="button"
+                    onClick={() => fetchHistoricalSnapshot(selectedMonth)}
+                    disabled={historicalLoading}
+                    className="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer border border-slate-200"
+                    title="View immutable historical snapshot of this paid period"
+                  >
+                    {historicalLoading
+                      ? <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      : <History className="w-3.5 h-3.5" />
+                    }
+                    <span>Historical Snapshot</span>
+                  </button>
+                  {/* Phase 9: Adjustments button for Paid periods */}
+                  <button
+                    type="button"
+                    onClick={() => setShowAdjustmentsModal(true)}
+                    className="px-3.5 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer border border-amber-200"
+                    title="Create or view post-disbursement payroll adjustments"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Adjustments</span>
+                  </button>
                 </div>
               </div>
             )}
@@ -887,106 +1157,92 @@ export default function PayrollComputationView({ searchFilter }) {
         );
       })()}
 
-      {/* 4 Summary KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total Gross Pay */}
-        <div className="bg-white p-5 rounded-[14px] border border-[#E4E8F0] space-y-2 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] font-semibold text-[#64748B]">
-              Total Gross Pay
-            </span>
-            <div className="w-8 h-8 rounded-lg bg-[#EFF6FF] text-[#2E6BE6] flex items-center justify-center font-bold text-sm">
-              <DollarSign className="w-4 h-4 text-[#2E6BE6]" />
+      {/* Unified 4-Column Financial Ledger Summary Strip */}
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+          {/* 1. Total Gross Pay */}
+          <div className="p-4 sm:p-5 space-y-1.5 flex flex-col justify-between">
+            <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-400 uppercase tracking-wider">
+              <span>Total Gross Pay</span>
+              <DollarSign className="w-3.5 h-3.5 text-slate-400" />
+            </div>
+            <div>
+              <div className="text-2xl font-extrabold text-slate-900 font-mono tabular-nums tracking-tight">
+                {fmtMoney(summary?.total_gross, summary?.total_gross_raw)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                {summary?.employees_count || employees.length || 0} employees
+              </div>
+            </div>
+            <div className="flex items-center text-[11px] font-semibold text-emerald-700 pt-0.5">
+              <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" />
+              <span>{summary?.gross_trend || '+3.4% vs last period'}</span>
             </div>
           </div>
-          <div>
-            <div style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }} className="text-2xl sm:text-[28px] font-extrabold text-[#101828] tracking-tight">
-              {fmtMoney(summary?.total_gross, summary?.total_gross_raw)}
-            </div>
-            <div className="text-xs text-[#64748B] font-medium mt-0.5">
-              {summary?.employees_count || employees.length || 160} employees
-            </div>
-          </div>
-          <div className="flex items-center text-xs font-semibold text-[#15803D] pt-1">
-            <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" />
-            <span>{summary?.gross_trend || '+3.4% vs last period'}</span>
-          </div>
-        </div>
 
-        {/* Total Deductions */}
-        <div className="bg-white p-5 rounded-[14px] border border-[#E4E8F0] space-y-2 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] font-semibold text-[#64748B]">
-              Total Deductions
-            </span>
-            <div className="w-8 h-8 rounded-lg bg-[#FEF2F2] text-[#DC2626] flex items-center justify-center font-bold text-sm">
-              <TrendingDown className="w-4 h-4 text-[#DC2626]" />
+          {/* 2. Total Deductions */}
+          <div className="p-4 sm:p-5 space-y-1.5 flex flex-col justify-between">
+            <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-400 uppercase tracking-wider">
+              <span>Total Deductions</span>
+              <TrendingDown className="w-3.5 h-3.5 text-rose-500" />
             </div>
+            <div>
+              <div className="text-2xl font-extrabold text-rose-600 font-mono tabular-nums tracking-tight">
+                {fmtMoney(summary?.total_deductions, summary?.total_deductions_raw)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                {summary?.deductions_label || 'Tax + statutory + loans'}
+              </div>
+            </div>
+            <div className="h-4" />
           </div>
-          <div>
-            <div style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }} className="text-2xl sm:text-[28px] font-extrabold text-[#101828] tracking-tight">
-              {fmtMoney(summary?.total_deductions, summary?.total_deductions_raw)}
-            </div>
-            <div className="text-xs text-[#64748B] font-medium mt-0.5">
-              {summary?.deductions_label || 'Tax + statutory'}
-            </div>
-          </div>
-          <div className="h-4" />
-        </div>
 
-        {/* Total Net Payout */}
-        <div className="bg-white p-5 rounded-[14px] border border-[#E4E8F0] space-y-2 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[12px] font-semibold text-[#64748B]">
-                Total Net Payout
-              </span>
-              <button
-                type="button"
-                onClick={togglePrivacyMode}
-                title={privacyMode ? 'Privacy Mode ON — Click to reveal values' : 'Privacy Mode OFF — Click to hide values'}
-                className="p-1 rounded-md text-slate-400 hover:text-[#2E6BE6] hover:bg-slate-100 transition-colors cursor-pointer"
-              >
-                {privacyMode ? <EyeOff className="w-3.5 h-3.5 text-[#2E6BE6]" /> : <Eye className="w-3.5 h-3.5" />}
-              </button>
+          {/* 3. Total Net Payout (accented) */}
+          <div className="p-4 sm:p-5 space-y-1.5 flex flex-col justify-between border-l-0 lg:border-l-[3px] lg:border-l-[#2E6BE6] bg-slate-50/60">
+            <div className="flex items-center justify-between text-[10.5px] font-bold text-[#2E6BE6] uppercase tracking-wider">
+              <div className="flex items-center gap-1.5">
+                <span>Total Net Payout</span>
+                <button
+                  type="button"
+                  onClick={togglePrivacyMode}
+                  title={privacyMode ? 'Privacy Mode ON — Click to reveal values' : 'Privacy Mode OFF — Click to hide values'}
+                  className="p-0.5 rounded text-slate-400 hover:text-[#2E6BE6] hover:bg-slate-200/60 transition-colors cursor-pointer"
+                >
+                  {privacyMode ? <EyeOff className="w-3.5 h-3.5 text-[#2E6BE6]" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+              <Wallet className="w-3.5 h-3.5 text-[#2E6BE6]" />
             </div>
-            <div className="w-8 h-8 rounded-lg bg-[#EFF6FF] text-[#2E6BE6] flex items-center justify-center font-bold text-sm">
-              <Wallet className="w-4 h-4 text-[#2E6BE6]" />
+            <div>
+              <div className="text-2xl font-black text-[#2E6BE6] font-mono tabular-nums tracking-tight">
+                {fmtMoney(summary?.total_net, summary?.total_net_raw)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                Payout: {summary?.payout_date || 'July 25, 2024'}
+              </div>
+            </div>
+            <div className="flex items-center text-[11px] font-semibold text-emerald-700 pt-0.5">
+              <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" />
+              <span>{summary?.net_trend || '+2.8% vs last period'}</span>
             </div>
           </div>
-          <div>
-            <div style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }} className="text-2xl sm:text-[28px] font-extrabold text-[#101828] tracking-tight">
-              {fmtMoney(summary?.total_net, summary?.total_net_raw)}
-            </div>
-            <div className="text-xs text-[#64748B] font-medium mt-0.5">
-              {summary?.payout_date || 'July 25, 2024'}
-            </div>
-          </div>
-          <div className="flex items-center text-xs font-semibold text-[#15803D] pt-1">
-            <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" />
-            <span>{summary?.net_trend || '+2.8% vs last period'}</span>
-          </div>
-        </div>
 
-        {/* Employees Processed */}
-        <div className="bg-white p-5 rounded-[14px] border border-[#E4E8F0] space-y-2 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] font-semibold text-[#64748B]">
-              Employees Processed
-            </span>
-            <div className="w-8 h-8 rounded-lg bg-[#F0FDF4] text-[#15803D] flex items-center justify-center font-bold text-sm">
-              <Users className="w-4 h-4 text-[#15803D]" />
+          {/* 4. Employees Processed */}
+          <div className="p-4 sm:p-5 space-y-1.5 flex flex-col justify-between">
+            <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-400 uppercase tracking-wider">
+              <span>Employees Processed</span>
+              <Users className="w-3.5 h-3.5 text-emerald-600" />
             </div>
+            <div>
+              <div className="text-2xl font-extrabold text-slate-900 font-mono tabular-nums tracking-tight">
+                {summary?.employees_processed || '0/0'}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                {summary?.processed_percentage || '100% complete'}
+              </div>
+            </div>
+            <div className="h-4" />
           </div>
-          <div>
-            <div style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }} className="text-2xl sm:text-[28px] font-extrabold text-[#101828] tracking-tight">
-              {summary?.employees_processed || '142/160'}
-            </div>
-            <div className="text-xs text-[#64748B] font-medium mt-0.5">
-              {summary?.processed_percentage || '88.75% complete'}
-            </div>
-          </div>
-          <div className="h-4" />
         </div>
       </div>
 
@@ -1032,6 +1288,58 @@ export default function PayrollComputationView({ searchFilter }) {
                 <UserPlus className="w-3.5 h-3.5" />
                 <span>Enroll Employee</span>
               </button>
+            )}
+
+            {canPerformAction(user?.role, 'VIEW_REPORTS') && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportXlsx}
+                  disabled={exportingType === 'xlsx'}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  title="Download native multi-sheet Excel (.xlsx) workbook"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportingType === 'xlsx' ? 'Exporting...' : 'Export .xlsx'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleBatchPayslips}
+                  disabled={exportingType === 'batch'}
+                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  title="Print or save PDF of all employee payslips for this period"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{exportingType === 'batch' ? 'Preparing...' : 'Batch Payslips'}</span>
+                </button>
+              </>
+            )}
+
+            {['admin', 'officer', 'director'].includes(user?.role) && (
+              <div className="flex items-center rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
+                <select
+                  value={bankFormat}
+                  onChange={(e) => setBankFormat(e.target.value)}
+                  aria-label="Bank export format"
+                  className="px-2 py-1.5 text-[11px] font-semibold text-slate-700 bg-slate-50 border-r border-slate-200 outline-none cursor-pointer"
+                >
+                  <option value="generic">PESONet/CSV</option>
+                  <option value="bdo">BDO</option>
+                  <option value="bpi">BPI</option>
+                  <option value="unionbank">UnionBank</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleExportBankFile}
+                  disabled={exportingType === 'bank'}
+                  className="px-2.5 py-1.5 text-xs font-semibold text-[#2E6BE6] hover:bg-blue-50 transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  title="Download bank credit disbursement file"
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>{exportingType === 'bank' ? 'Exporting...' : 'Bank File'}</span>
+                </button>
+              </div>
             )}
 
             {/* Privacy Mode Table Toolbar Toggle */}
@@ -1196,7 +1504,14 @@ export default function PayrollComputationView({ searchFilter }) {
                   </td>
 
                   {/* Allowances & Incentives */}
-                  <td className="py-3.5 px-3 whitespace-nowrap font-medium text-indigo-700 font-mono">
+                  <td 
+                    onClick={() => {
+                      setSelectedEmpId(emp.id);
+                      setShowAllowanceModal(true);
+                    }}
+                    className="py-3.5 px-3 whitespace-nowrap font-medium text-indigo-700 font-mono cursor-pointer hover:bg-indigo-50/50 transition-colors"
+                    title="Click to view & manage employee allowances"
+                  >
                     {Number(emp.allowances) > 0 ? (
                       <div>
                         <div>+{fmtMoney(emp.allowances)}</div>
@@ -1303,12 +1618,29 @@ export default function PayrollComputationView({ searchFilter }) {
                   </td>
 
                   {/* Microloan Advance Deduction */}
-                  <td className="py-3.5 px-3 whitespace-nowrap font-semibold text-amber-600 font-mono">
+                  <td 
+                    onClick={() => {
+                      if (emp.loan_id) {
+                        setSelectedLoanForLedger({
+                          id: emp.loan_id,
+                          loan_code: emp.loans_breakdown?.[0]?.loan_code || `LN-${emp.loan_id}`,
+                          employee_name: `${emp.first_name} ${emp.last_name}`,
+                          loan_type: emp.loan_type,
+                          balance_amount: emp.loan_balance_remaining,
+                          monthly_deduction: emp.microloan_deduction,
+                          payment_history: emp.loans_breakdown?.[0]?.payment_history || []
+                        });
+                      }
+                    }}
+                    className={`py-3.5 px-3 whitespace-nowrap font-semibold text-amber-600 font-mono ${emp.loan_id ? 'cursor-pointer hover:bg-amber-50/50' : ''}`}
+                    title={emp.loan_id ? "Click to view loan repayment ledger & history" : ""}
+                  >
                     {Number(emp.microloan_deduction) > 0 ? (
                       <div>
                         <div>-{fmtMoney(emp.microloan_deduction)}</div>
-                        <div className="text-[9px] text-amber-500 font-sans">
-                          Bal: {fmtMoney(emp.loan_balance_remaining)}
+                        <div className="text-[9px] text-amber-500 font-sans flex items-center gap-1">
+                          <span>Bal: {fmtMoney(emp.loan_balance_remaining)}</span>
+                          <span className="text-[8px] px-1 bg-amber-100 text-amber-800 rounded font-bold">Ledger</span>
                         </div>
                       </div>
                     ) : (
@@ -1329,6 +1661,18 @@ export default function PayrollComputationView({ searchFilter }) {
                   {/* Action: View Official Payslip & Offboarding */}
                   <td className="py-3.5 px-3 whitespace-nowrap text-right">
                     <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedBreakdownEmp(emp);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#2E6BE6] border border-blue-200 text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
+                        title="View Attendance & Salary Computation Breakdown"
+                      >
+                        <Clock className="w-3 h-3 text-[#2E6BE6]" />
+                        <span>Breakdown</span>
+                      </button>
+
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -1384,6 +1728,8 @@ export default function PayrollComputationView({ searchFilter }) {
           </table>
         </div>
       </div>
+      </>
+      )}
 
       {/* Add Employee Modal */}
       {showAddModal && (
@@ -1547,6 +1893,15 @@ export default function PayrollComputationView({ searchFilter }) {
         />
       )}
 
+      {/* Batch Payslips Print Portal */}
+      {batchPayslips.length > 0 && (
+        <BatchPayslipPrintPortal
+          payslips={batchPayslips}
+          period={selectedMonth}
+          onAfterPrint={() => setBatchPayslips([])}
+        />
+      )}
+
       {/* Offboarding & Final Pay Modal */}
       {selectedOffboardEmployee && (
         <FinalPayModal
@@ -1570,12 +1925,140 @@ export default function PayrollComputationView({ searchFilter }) {
         />
       )}
 
+      {/* Attendance & Salary Computation Breakdown Modal */}
+      {selectedBreakdownEmp && (
+        <AttendanceBreakdownModal
+          employee={selectedBreakdownEmp}
+          period={period}
+          onClose={() => setSelectedBreakdownEmp(null)}
+        />
+      )}
+
+      {/* DTR Pre-Flight Validation Modal */}
+      {showDtrPreflightModal && dtrValidationData && (
+        <DtrValidationModal
+          validation={dtrValidationData}
+          onClose={() => setShowDtrPreflightModal(false)}
+        />
+      )}
+
       {/* New Custom Payroll Period Modal */}
       <NewPayrollPeriodModal
         isOpen={showNewPeriodModal}
         onClose={() => setShowNewPeriodModal(false)}
         onSuccess={handlePeriodCreated}
       />
+
+      {/* Company Payroll Policy Configuration Modal */}
+      <CompanyPayrollPolicyModal
+        isOpen={showPolicyModal}
+        onClose={() => setShowPolicyModal(false)}
+        user={user}
+        onPolicyUpdated={() => {
+          loadComputation(selectedMonth);
+          showToast('✅ Company Payroll Policy updated & re-synced.');
+        }}
+      />
+
+      {/* Employee Allowance Manager Modal */}
+      <AllowanceManagerModal
+        isOpen={showAllowanceModal}
+        onClose={() => setShowAllowanceModal(false)}
+        user={user}
+        onAllowanceAssigned={() => {
+          loadComputation(selectedMonth);
+          showToast('✅ Allowance assignment updated & recomputed.');
+        }}
+      />
+
+      {/* Loan Repayment Ledger Modal */}
+      {selectedLoanForLedger && (
+        <LoanLedgerModal
+          isOpen={Boolean(selectedLoanForLedger)}
+          onClose={() => setSelectedLoanForLedger(null)}
+          loanId={selectedLoanForLedger.id}
+          loanData={selectedLoanForLedger}
+        />
+      )}
+
+      {/* Phase 9: Historical Snapshot Panel */}
+      {showHistoricalPanel && historicalSnapshot && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col border border-slate-200">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center">
+                  <Database className="w-4 h-4 text-slate-600" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-black text-slate-900">Historical Snapshot</h2>
+                  <p className="text-[11px] text-slate-500">
+                    {historicalSnapshot.period_name} · {historicalSnapshot.locked ? '🔒 Finalized & Immutable' : 'Draft'}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowHistoricalPanel(false)}
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {/* Summary row */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[
+                  { label: 'Employees', value: historicalSnapshot.records?.length || 0 },
+                  { label: 'Total Gross', value: '₱' + Number(historicalSnapshot.records?.reduce((s, r) => s + Number(r.gross_pay || 0), 0)).toLocaleString('en-PH', { minimumFractionDigits: 2 }) },
+                  { label: 'Total Net', value: '₱' + Number(historicalSnapshot.records?.reduce((s, r) => s + Number(r.net_pay || 0), 0)).toLocaleString('en-PH', { minimumFractionDigits: 2 }) },
+                  { label: 'Status', value: historicalSnapshot.locked ? 'Locked' : 'Open' },
+                ].map(stat => (
+                  <div key={stat.label} className="bg-slate-50 rounded-xl p-3 border border-slate-200">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{stat.label}</div>
+                    <div className="text-sm font-black text-slate-800 mt-0.5">{stat.value}</div>
+                  </div>
+                ))}
+              </div>
+              {/* Records table */}
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-100">
+                    <tr>
+                      <th className="py-2 px-3 text-left font-bold text-slate-500">Employee</th>
+                      <th className="py-2 px-3 text-right font-bold text-slate-500">Gross Pay</th>
+                      <th className="py-2 px-3 text-right font-bold text-slate-500">Deductions</th>
+                      <th className="py-2 px-3 text-right font-bold text-slate-500">Net Pay</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {(historicalSnapshot.records || []).map((r, i) => (
+                      <tr key={i} className="hover:bg-slate-50/60">
+                        <td className="py-2 px-3 font-semibold text-slate-800">{r.full_name || r.employee_name || `Emp #${r.employee_id}`}</td>
+                        <td className="py-2 px-3 text-right text-slate-700 font-mono">₱{Number(r.gross_pay || 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })}</td>
+                        <td className="py-2 px-3 text-right text-rose-600 font-mono">₱{Number(r.total_deductions || 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })}</td>
+                        <td className="py-2 px-3 text-right text-emerald-700 font-mono font-bold">₱{Number(r.net_pay || 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-[10px] text-slate-400 text-center">
+                This snapshot is read-only. Data was sealed at finalization time and cannot be modified.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Payroll Adjustments Modal */}
+      <PayrollAdjustmentsModal
+        isOpen={showAdjustmentsModal}
+        onClose={() => setShowAdjustmentsModal(false)}
+        period={selectedMonth}
+        employees={employees}
+      />
+        </>
+      )}
     </div>
   );
 }

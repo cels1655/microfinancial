@@ -251,3 +251,203 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_color VARCHAR(100);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS description TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS initials VARCHAR(10);
 
+-- =========================================================================
+-- PHASE 9: DATABASE & BACKEND INTEGRATION TABLES & CONSTRAINTS
+-- =========================================================================
+
+-- 1. Company Payroll Policies & Labor Rules
+CREATE TABLE IF NOT EXISTS payroll_policies (
+    id SERIAL PRIMARY KEY,
+    policy_name VARCHAR(100) UNIQUE NOT NULL,
+    standard_monthly_work_days NUMERIC(5, 2) DEFAULT 22.00,
+    standard_daily_work_hours NUMERIC(4, 2) DEFAULT 8.00,
+    tardiness_grace_period_minutes INTEGER DEFAULT 5,
+    tardiness_deduction_rate NUMERIC(4, 2) DEFAULT 1.00,
+    undertime_deduction_rate NUMERIC(4, 2) DEFAULT 1.00,
+    hourly_allowance_rate NUMERIC(10, 2) DEFAULT 0.00,
+    nsd_rate NUMERIC(4, 2) DEFAULT 0.10,
+    rates_json JSONB,
+    is_active BOOLEAN DEFAULT TRUE,
+    updated_by VARCHAR(255),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 2. Statutory Contribution Rate Schedules
+CREATE TABLE IF NOT EXISTS contribution_rates (
+    id SERIAL PRIMARY KEY,
+    agency VARCHAR(50) NOT NULL, -- 'SSS', 'PhilHealth', 'Pag-IBIG', 'BIR'
+    effective_year INTEGER NOT NULL,
+    rate_type VARCHAR(50) DEFAULT 'Standard',
+    min_salary NUMERIC(12, 2) DEFAULT 0.00,
+    max_salary NUMERIC(12, 2),
+    ee_rate NUMERIC(6, 4) DEFAULT 0.0000,
+    er_rate NUMERIC(6, 4) DEFAULT 0.0000,
+    ee_fixed NUMERIC(12, 2) DEFAULT 0.00,
+    er_fixed NUMERIC(12, 2) DEFAULT 0.00,
+    details JSONB,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 3. Government Contributions Record (Historical breakdown per period and employee)
+CREATE TABLE IF NOT EXISTS government_contributions (
+    id SERIAL PRIMARY KEY,
+    payroll_period_id INTEGER REFERENCES payroll_periods(id) ON DELETE CASCADE,
+    employee_id INTEGER REFERENCES employees(id) ON DELETE CASCADE,
+    sss_ee NUMERIC(12, 2) DEFAULT 0.00,
+    sss_er NUMERIC(12, 2) DEFAULT 0.00,
+    sss_ec NUMERIC(12, 2) DEFAULT 0.00,
+    philhealth_ee NUMERIC(12, 2) DEFAULT 0.00,
+    philhealth_er NUMERIC(12, 2) DEFAULT 0.00,
+    pagibig_ee NUMERIC(12, 2) DEFAULT 0.00,
+    pagibig_er NUMERIC(12, 2) DEFAULT 0.00,
+    bir_tax NUMERIC(12, 2) DEFAULT 0.00,
+    total_ee NUMERIC(12, 2) DEFAULT 0.00,
+    total_er NUMERIC(12, 2) DEFAULT 0.00,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_gov_period_emp UNIQUE (payroll_period_id, employee_id)
+);
+
+-- 4. Employee Loan Repayment Ledger
+CREATE TABLE IF NOT EXISTS employee_loan_payments (
+    id SERIAL PRIMARY KEY,
+    loan_id INTEGER REFERENCES microloans(id) ON DELETE CASCADE,
+    payroll_period_id INTEGER REFERENCES payroll_periods(id) ON DELETE CASCADE,
+    employee_id INTEGER REFERENCES employees(id) ON DELETE CASCADE,
+    amount_deducted NUMERIC(12, 2) NOT NULL,
+    principal_portion NUMERIC(12, 2) DEFAULT 0.00,
+    interest_portion NUMERIC(12, 2) DEFAULT 0.00,
+    remaining_balance NUMERIC(12, 2) NOT NULL,
+    installment_number INTEGER NOT NULL,
+    payment_date DATE NOT NULL,
+    notes TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 5. Granular Payroll Earnings Breakdown
+CREATE TABLE IF NOT EXISTS payroll_earnings (
+    id SERIAL PRIMARY KEY,
+    payroll_item_id INTEGER REFERENCES payroll_items(id) ON DELETE CASCADE,
+    employee_id INTEGER REFERENCES employees(id) ON DELETE CASCADE,
+    earnings_type VARCHAR(100) NOT NULL,
+    hours NUMERIC(6, 2) DEFAULT 0.00,
+    rate NUMERIC(12, 2) DEFAULT 0.00,
+    amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    is_taxable BOOLEAN DEFAULT TRUE,
+    description TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 6. Granular Payroll Deductions Breakdown
+CREATE TABLE IF NOT EXISTS payroll_deductions (
+    id SERIAL PRIMARY KEY,
+    payroll_item_id INTEGER REFERENCES payroll_items(id) ON DELETE CASCADE,
+    employee_id INTEGER REFERENCES employees(id) ON DELETE CASCADE,
+    deduction_type VARCHAR(100) NOT NULL,
+    base_amount NUMERIC(12, 2) DEFAULT 0.00,
+    amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    is_statutory BOOLEAN DEFAULT FALSE,
+    description TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 7. 13th-Month Pay Computation & Release History
+CREATE TABLE IF NOT EXISTS thirteenth_month_pay (
+    id SERIAL PRIMARY KEY,
+    employee_id INTEGER REFERENCES employees(id) ON DELETE CASCADE,
+    year INTEGER NOT NULL,
+    total_basic_earned NUMERIC(15, 2) NOT NULL,
+    eligible_months INTEGER DEFAULT 12,
+    computed_thirteenth_month NUMERIC(15, 2) NOT NULL,
+    tax_exempt_amount NUMERIC(15, 2) NOT NULL,
+    taxable_amount NUMERIC(15, 2) NOT NULL,
+    adjustments NUMERIC(15, 2) DEFAULT 0.00,
+    final_amount NUMERIC(15, 2) NOT NULL,
+    status VARCHAR(50) DEFAULT 'Draft',
+    approved_by VARCHAR(255),
+    paid_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_emp_thirteenth_year UNIQUE (employee_id, year)
+);
+
+-- 8. Post-Finalization Authorized Payroll Adjustments
+CREATE TABLE IF NOT EXISTS payroll_adjustments (
+    id SERIAL PRIMARY KEY,
+    payroll_run_id VARCHAR(100),
+    payroll_period_id INTEGER REFERENCES payroll_periods(id) ON DELETE SET NULL,
+    employee_id INTEGER REFERENCES employees(id) ON DELETE CASCADE,
+    adjustment_type VARCHAR(50) NOT NULL,
+    amount NUMERIC(12, 2) NOT NULL,
+    reason TEXT NOT NULL,
+    adjusted_by VARCHAR(255) NOT NULL,
+    status VARCHAR(50) DEFAULT 'Applied',
+    details JSONB,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 9. Phase 8 Payroll Workflow Runs
+CREATE TABLE IF NOT EXISTS payroll_runs (
+    id VARCHAR(100) PRIMARY KEY,
+    period_name VARCHAR(100) REFERENCES payroll_periods(period_name) ON UPDATE CASCADE,
+    cutoff VARCHAR(50) DEFAULT 'Full Month',
+    status VARCHAR(50) NOT NULL DEFAULT 'Draft',
+    created_by VARCHAR(255),
+    workflow_steps JSONB,
+    computation_snapshot JSONB,
+    approval_history JSONB,
+    adjustments JSONB,
+    reversal JSONB,
+    payslips_generated BOOLEAN DEFAULT FALSE,
+    payment_recorded BOOLEAN DEFAULT FALSE,
+    payment_reference VARCHAR(255),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 10. Referential Integrity & Duplicate Prevention Constraints
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'uq_payroll_period_employee'
+    ) THEN
+        ALTER TABLE payroll_items ADD CONSTRAINT uq_payroll_period_employee UNIQUE (payroll_period_id, employee_id);
+    END IF;
+END $$;
+
+-- Indexes for optimal querying and foreign key cascades
+CREATE INDEX IF NOT EXISTS idx_earnings_item ON payroll_earnings(payroll_item_id);
+CREATE INDEX IF NOT EXISTS idx_deductions_item ON payroll_deductions(payroll_item_id);
+CREATE INDEX IF NOT EXISTS idx_gov_contrib_period ON government_contributions(payroll_period_id);
+CREATE INDEX IF NOT EXISTS idx_loan_pmts_loan ON employee_loan_payments(loan_id);
+CREATE INDEX IF NOT EXISTS idx_thirteenth_month_year ON thirteenth_month_pay(year);
+CREATE INDEX IF NOT EXISTS idx_payroll_adjustments_run ON payroll_adjustments(payroll_run_id);
+
+-- 11. Granular Payroll Reimbursements Tracking
+CREATE TABLE IF NOT EXISTS payroll_reimbursements (
+    id SERIAL PRIMARY KEY,
+    payroll_item_id INTEGER REFERENCES payroll_items(id) ON DELETE CASCADE,
+    payroll_period_id INTEGER REFERENCES payroll_periods(id) ON DELETE CASCADE,
+    employee_id INTEGER REFERENCES employees(id) ON DELETE CASCADE,
+    claim_id INTEGER REFERENCES claims(id) ON DELETE CASCADE,
+    claim_code VARCHAR(50),
+    claim_type VARCHAR(100) NOT NULL,
+    amount NUMERIC(12, 2) NOT NULL,
+    reimbursed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_item_claim UNIQUE (payroll_item_id, claim_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reimbursements_item ON payroll_reimbursements(payroll_item_id);
+CREATE INDEX IF NOT EXISTS idx_reimbursements_period ON payroll_reimbursements(payroll_period_id);
+CREATE INDEX IF NOT EXISTS idx_reimbursements_claim ON payroll_reimbursements(claim_id);
+
+-- 12. Compatibility Views adapting suggested Phase 9 data structures to existing tables
+-- These preserve 100% backward compatibility and prevent redundant duplicate storage:
+CREATE OR REPLACE VIEW reimbursement_claims AS SELECT * FROM claims;
+CREATE OR REPLACE VIEW employee_benefits AS SELECT * FROM hmo_enrollments;
+CREATE OR REPLACE VIEW employee_loans AS SELECT * FROM microloans;
+CREATE OR REPLACE VIEW payroll_records AS SELECT * FROM payroll_items;
+CREATE OR REPLACE VIEW payroll_audit_logs AS SELECT * FROM audit_logs;
+
+
+

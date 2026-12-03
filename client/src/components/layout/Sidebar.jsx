@@ -32,7 +32,8 @@ export default function Sidebar({ activeModule, setActiveModule, taskCounts = {}
       submodules: [
         { id: 'payroll_computation', mono: 'PC', label: 'Payroll Computation' },
         { id: 'timekeeping', mono: 'TK', label: 'Timekeeping & Attendance' },
-        { id: 'payslips', mono: 'PS', label: 'Payslips & Records' }
+        { id: 'payslips', mono: 'PS', label: 'Payslips & Records' },
+        { id: 'thirteenth_month', mono: '13', label: '13th-Month Pay' }
       ]
     },
     {
@@ -68,7 +69,7 @@ export default function Sidebar({ activeModule, setActiveModule, taskCounts = {}
       mono: 'HA',
       submodules: [
         { id: 'realtime_dashboard', mono: 'RD', label: 'Real-Time Dashboard' },
-        { id: 'financial_reporting', mono: 'FR', label: 'Financial Reporting' },
+        { id: 'financial_reporting', mono: 'PR', label: 'Payroll Reports' },
         { id: 'government_compliance', mono: 'GC', label: 'Government Compliance' },
         { id: 'audit_logs', mono: 'AL', label: 'Audit Logs' }
       ]

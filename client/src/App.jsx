@@ -1,23 +1,39 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { PrivacyProvider } from './context/PrivacyContext';
 import Sidebar from './components/layout/Sidebar';
 import Navbar from './components/layout/Navbar';
-import PayrollComputationView from './components/payroll/PayrollComputationView';
-import ModuleContentView from './components/modules/ModuleContentView';
 import FigmaHeroBanner from './components/auth/FigmaHeroBanner';
 import FigmaSignInForm from './components/auth/FigmaSignInForm';
-import AuditLogView from './components/audit/AuditLogView';
-import SettingsView from './components/settings/SettingsView';
-import { hasModuleAccess, getDefaultModule } from './utils/rbac';
+import { hasModuleAccess, getDefaultModule, hasPermission } from './utils/rbac';
 import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import { api } from './services/api';
+
+const PayrollComputationView = lazy(() => import('./components/payroll/PayrollComputationView'));
+const ModuleContentView = lazy(() => import('./components/modules/ModuleContentView'));
+const AuditLogView = lazy(() => import('./components/audit/AuditLogView'));
+const SettingsView = lazy(() => import('./components/settings/SettingsView'));
+
+function ModuleLoadingFallback() {
+  return (
+    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 shadow-sm animate-pulse space-y-4">
+      <div className="h-5 w-48 bg-slate-200 dark:bg-slate-800 rounded" />
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="h-20 bg-slate-100 dark:bg-slate-800/70 rounded-xl" />
+        <div className="h-20 bg-slate-100 dark:bg-slate-800/70 rounded-xl" />
+        <div className="h-20 bg-slate-100 dark:bg-slate-800/70 rounded-xl" />
+      </div>
+      <div className="h-64 bg-slate-100 dark:bg-slate-800/50 rounded-xl" />
+    </div>
+  );
+}
 
 const moduleMeta = {
   // Payroll Management
   payroll_computation: { label: 'Payroll Computation', category: 'Payroll Management' },
   timekeeping: { label: 'Timekeeping & Attendance Integration', category: 'Payroll Management' },
   payslips: { label: 'Payslip Generation & Payroll Records', category: 'Payroll Management' },
+  thirteenth_month: { label: '13th-Month Pay Computation', category: 'Payroll Management' },
   
   // Compensation Planning
   salary_structure: { label: 'Salary Structure Configuration', category: 'Compensation Planning' },
@@ -37,7 +53,7 @@ const moduleMeta = {
 
   // HR Analytics Dashboard
   realtime_dashboard: { label: 'Real-Time Payroll Dashboard', category: 'HR Analytics Dashboard' },
-  financial_reporting: { label: 'Financial Reporting', category: 'HR Analytics Dashboard' },
+  financial_reporting: { label: 'Payroll Reports & Analytics Suite', category: 'HR Analytics Dashboard' },
   government_compliance: { label: 'Government Compliance Reports', category: 'HR Analytics Dashboard' },
   audit_logs: { label: 'Audit Logs', category: 'HR Analytics Dashboard' },
 
@@ -184,18 +200,22 @@ function MainApp() {
                   </button>
                 </div>
               </div>
-            ) : activeModule === 'payroll_computation' ? (
-              <PayrollComputationView />
-            ) : activeModule === 'audit_logs' ? (
-              <AuditLogView />
-            ) : activeModule === 'settings' ? (
-              <SettingsView />
             ) : (
-              <ModuleContentView 
-                moduleId={activeModule}
-                moduleLabel={currentMeta.label}
-                categoryLabel={currentMeta.category}
-              />
+              <Suspense fallback={<ModuleLoadingFallback />}>
+                {activeModule === 'payroll_computation' ? (
+                  <PayrollComputationView />
+                ) : activeModule === 'audit_logs' ? (
+                  <AuditLogView />
+                ) : activeModule === 'settings' ? (
+                  <SettingsView />
+                ) : (
+                  <ModuleContentView 
+                    moduleId={activeModule}
+                    moduleLabel={currentMeta.label}
+                    categoryLabel={currentMeta.category}
+                  />
+                )}
+              </Suspense>
             )}
           </div>
         </main>
@@ -204,12 +224,52 @@ function MainApp() {
   );
 }
 
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[#F5F7FA] flex items-center justify-center p-6">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-8 max-w-md w-full text-center space-y-4">
+            <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto border border-rose-100">
+              <ShieldAlert className="w-6 h-6" />
+            </div>
+            <h2 className="text-lg font-bold text-slate-900">Something went wrong</h2>
+            <p className="text-xs text-slate-500 font-mono bg-slate-50 p-3 rounded-lg border border-slate-200 break-words">
+              {this.state.error?.message || 'Unexpected rendering error'}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false, error: null });
+                window.location.reload();
+              }}
+              className="px-4 py-2 rounded-lg bg-[#2E6BE6] text-white text-xs font-semibold hover:bg-blue-700 cursor-pointer"
+            >
+              Reload Application
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <AuthProvider>
-      <PrivacyProvider>
-        <MainApp />
-      </PrivacyProvider>
-    </AuthProvider>
+    <AppErrorBoundary>
+      <AuthProvider>
+        <PrivacyProvider>
+          <MainApp />
+        </PrivacyProvider>
+      </AuthProvider>
+    </AppErrorBoundary>
   );
 }

@@ -1,5 +1,14 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { api } from '../services/api';
+import {
+  hasPermission,
+  canPerformAction,
+  hasModuleAccess,
+  canAccessOtherEmployees,
+  isPrivilegedRole,
+  getRoleLabel,
+  getRolePermissionSummary
+} from '../utils/rbac';
 
 const AuthContext = createContext(null);
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
@@ -156,11 +165,30 @@ export function AuthProvider({ children }) {
       verify2FA,
       logout,
       switchRole,
-      updateUser
+      updateUser,
+
+      // ── Phase 10: RBAC helpers (use user.role from token) ──────────────────
+      /** Check a named permission key (matches backend PERMISSION_MAP) */
+      hasPermission: (permKey) => hasPermission(user?.role, permKey),
+      /** Check a workflow action key (SoD-aware) */
+      canPerform: (actionKey) => canPerformAction(user?.role, actionKey),
+      /** Check sidebar module access */
+      hasModuleAccess: (moduleId) => hasModuleAccess(user?.role, moduleId),
+      /** True if the user is NOT an employee (i.e. can see cross-employee data) */
+      isPrivileged: isPrivilegedRole(user?.role),
+      /** True if the user is an employee (self-service only) */
+      isEmployee: user?.role === 'employee',
+      /** True if user can access other employees' records */
+      canAccessOtherEmployees: canAccessOtherEmployees(user?.role),
+      /** Human-readable role label */
+      roleLabel: getRoleLabel(user?.role),
+      /** Full permission summary for security/settings display */
+      permissionSummary: () => getRolePermissionSummary(user?.role)
     }}>
       {children}
     </AuthContext.Provider>
   );
+
 }
 
 export function useAuth() {

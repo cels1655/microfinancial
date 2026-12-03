@@ -132,7 +132,7 @@ export default function PayrollComputationReportModal({ employees = [], summary 
 
       <div
         ref={printRef}
-        className="bg-white w-full max-w-7xl rounded-3xl shadow-2xl border border-slate-200 my-4 overflow-hidden animate-in fade-in zoom-in-95 duration-200 print:m-0 print:p-0 print:border-none print:shadow-none print:rounded-none print:max-w-none print:w-full print:static print:animate-none"
+        className="bg-white w-full max-w-7xl rounded-2xl shadow-2xl border border-slate-200 my-4 overflow-hidden animate-in fade-in zoom-in-95 duration-200 print:m-0 print:p-0 print:border-none print:shadow-none print:rounded-none print:max-w-none print:w-full print:static print:animate-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* ============================================================= */}
@@ -140,7 +140,7 @@ export default function PayrollComputationReportModal({ employees = [], summary 
         {/* ============================================================= */}
         <div className="print:hidden">
           {/* ── HEADER ─────────────────────────────────────────── */}
-          <div className="bg-gradient-to-r from-[#0c1024] via-[#1e1b4b] to-[#0c1024] px-5 py-4 sm:px-6 sm:py-5 text-white">
+          <div className="bg-[#0B1F3A] border-b border-slate-800 px-5 py-4 sm:px-6 sm:py-5 text-white">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center font-black text-white text-xs shadow-lg shrink-0">

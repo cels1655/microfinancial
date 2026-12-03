@@ -20,7 +20,7 @@ const SEARCHABLE_MODULES = [
   { id: 'hmo_contribution', label: 'HMO Contribution Management', category: 'HMO & Benefits Administration', keywords: 'premium employer employee share dependent' },
   { id: 'benefits_monitoring', label: 'Employee Benefits Monitoring', category: 'HMO & Benefits Administration', keywords: 'utilization coverage cardholder tier' },
   { id: 'realtime_dashboard', label: 'Real-Time Payroll Dashboard', category: 'HR Analytics Dashboard', keywords: 'analytics gross deductions net chart kpi' },
-  { id: 'financial_reporting', label: 'Financial Reporting', category: 'HR Analytics Dashboard', keywords: 'journal ledger voucher debit credit audit' },
+  { id: 'financial_reporting', label: 'Payroll Reports & Analytics Suite', category: 'HR Analytics Dashboard', keywords: 'reports payroll dtr attendance loan summary 13th month contributions allowances deductions journal ledger voucher debit credit audit' },
   { id: 'government_compliance', label: 'Government Compliance Reports', category: 'HR Analytics Dashboard', keywords: 'sss philhealth pagibig bir 1601c 2316 schedule book table' },
   { id: 'audit_logs', label: 'Audit Logs', category: 'HR Analytics Dashboard', keywords: 'audit logs security trail event sha256 checksum activity history tamper' },
   { id: 'settings', label: 'Settings & Preferences', category: 'Account Preferences', keywords: 'settings profile password email username dark light mode notifications theme appearance font' }
